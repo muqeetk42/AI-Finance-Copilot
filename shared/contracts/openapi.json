@@ -1,0 +1,197 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Finance Copilot API",
+    "description": "Phase 1 backend API for Finance Copilot. Provides health verification and a clearly labeled mock chat pipeline prior to LLM integration.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Verify backend server status",
+        "description": "Return current server readiness and Phase 1 operational metadata.",
+        "operationId": "get_health_status_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "Send a message to Finance Copilot (Phase 1 mock response)",
+        "description": "Accept a validated user message and return a clearly labeled mock reply.",
+        "operationId": "post_chat_message_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChatRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message",
+            "description": "The user's financial question or message (1 to 2,000 characters).",
+            "examples": [
+              "How does an emergency fund work?"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ChatRequest",
+        "description": "Validated user prompt sent from the frontend to `POST /chat`."
+      },
+      "ChatResponse": {
+        "properties": {
+          "reply": {
+            "type": "string",
+            "title": "Reply",
+            "description": "Clearly labeled Phase 1 mock assistant message (not real financial advice)."
+          },
+          "is_mock": {
+            "type": "boolean",
+            "title": "Is Mock",
+            "description": "Explicit flag confirming this reply was generated without a live LLM.",
+            "default": true
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer",
+            "description": "Mandatory financial safety disclaimer shown alongside responses."
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp",
+            "description": "UTC timestamp when the backend created the response."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reply",
+          "disclaimer",
+          "timestamp"
+        ],
+        "title": "ChatResponse",
+        "description": "Structured response payload returned by `POST /chat`."
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "description": "Short machine- or user-readable error summary."
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "description": "Specific explanation of what went wrong and how to fix the request."
+          }
+        },
+        "type": "object",
+        "required": [
+          "error",
+          "detail"
+        ],
+        "title": "ErrorResponse",
+        "description": "Standardized error payload returned when validation or server errors occur."
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "description": "Indicates that the FastAPI server is reachable and healthy.",
+            "default": "ok"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service",
+            "description": "Human-readable name of the backend service."
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase",
+            "description": "Current development phase of Finance Copilot."
+          },
+          "llm_connected": {
+            "type": "boolean",
+            "title": "Llm Connected",
+            "description": "False in Phase 1 because responses use a deterministic mock pipeline.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "service",
+          "phase"
+        ],
+        "title": "HealthResponse",
+        "description": "Response payload returned by `GET /health` to confirm server readiness."
+      }
+    }
+  }
+}

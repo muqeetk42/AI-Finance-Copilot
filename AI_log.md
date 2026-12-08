@@ -18,6 +18,25 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-06 — Phase 1: Minimal Working Application Implemented
+
+- **Area:** Backend | Frontend | Architecture | Safety
+- **Decision / Change:**
+  - Implemented the Phase 1 FastAPI backend (`GET /health`, `POST /chat`) with Pydantic input/output schemas, separated route (`app/api/routes.py`) and service (`app/services/chat_service.py`) layers, local CORS middleware, and structured JSON exception handlers.
+  - Exported FastAPI's generated OpenAPI 3.1 contract to `shared/contracts/openapi.json`.
+  - Built the Next.js + React + TypeScript chat interface (`frontend/src/`) using local React state (`useState`), scoped CSS Modules, explicit loading and error states, and a persistent financial disclaimer.
+  - Added automated `pytest` tests (`backend/tests/test_api.py`) covering health checks, mock chat responses, whitespace/missing field validation, CORS preflight, and OpenAPI schema generation.
+- **Rationale:**
+  - Proves the end-to-end browser-to-FastAPI pipeline cleanly before introducing open-weight LLM runtimes or financial calculation modules.
+  - Avoided unnecessary UI/state libraries to keep dependencies lean, auditable, and fast to build.
+- **Safety / Reliability Impact:**
+  - Every Phase 1 chat reply sets `is_mock: true`, prefixes the text with `[MOCK RESPONSE — Phase 1 Pipeline Check]`, and renders a visible `Mock Response` badge in the UI so placeholder output is never mistaken for real financial advice.
+  - Whitespace-only or empty prompts are rejected at the Pydantic schema boundary (`HTTP 422`).
+- **Next Steps:**
+  - Await approval for Phase 2 (e.g., deterministic Python financial calculation modules in `backend/app/finance/` and/or swappable open-weight LLM integration in `backend/app/llm/`).
+
+---
+
 ## 2026-11-28 — Initial Project Structure & Scaffolding Approved
 
 - **Area:** Architecture
