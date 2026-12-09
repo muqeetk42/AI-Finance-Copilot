@@ -11,7 +11,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Finance Copilot",
   description:
-    "Minimal AI-powered personal finance educational assistant (Phase 1 pipeline).",
+    "Experimental AI-powered personal finance educational assistant.",
 };
 
 export default function RootLayout({

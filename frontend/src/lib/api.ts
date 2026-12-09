@@ -7,6 +7,7 @@ import type {
   ApiErrorPayload,
   ChatRequestPayload,
   ChatResponsePayload,
+  HealthResponsePayload,
 } from "@/types/chat";
 
 // Read the public backend URL configured in `.env.local`, defaulting safely to 127.0.0.1:8000.
@@ -15,11 +16,30 @@ const API_BASE_URL: string = (
 ).replace(/\/+$/, "");
 
 /**
+ * Fetch lightweight backend health metadata (`GET /health`) so the UI badge
+ * accurately reflects whether the backend is running in live AI or mock mode.
+ */
+export async function fetchBackendHealth(): Promise<HealthResponsePayload | null> {
+  try {
+    const httpResponse = await fetch(`${API_BASE_URL}/health`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (!httpResponse.ok) {
+      return null;
+    }
+    return (await httpResponse.json()) as HealthResponsePayload;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Send a user chat message to `POST /chat` on the FastAPI backend.
  *
  * @param userMessage - Non-empty text entered by the user.
  * @returns Parsed `ChatResponsePayload` from the backend.
- * @throws Error with a clear, human-readable message if the network or server fails.
+ * @throws Error with a clean, human-readable message if the network or provider fails.
  */
 export async function sendChatMessage(
   userMessage: string
@@ -41,13 +61,13 @@ export async function sendChatMessage(
       body: JSON.stringify(requestBody),
     });
   } catch {
-    // Catch network-level failures (e.g., backend server not running or blocked port).
+    // Catch network-level failures (e.g., backend server not running or blocked CORS origin).
     throw new Error(
       `Unable to reach the Finance Copilot backend at ${API_BASE_URL}. Please ensure the FastAPI server is running.`
     );
   }
 
-  // Handle non-2xx HTTP statuses by extracting FastAPI's structured ErrorResponse detail.
+  // Handle non-2xx HTTP statuses by extracting FastAPI's sanitized ErrorResponse detail.
   if (!httpResponse.ok) {
     let serverDetail = `Backend returned status ${httpResponse.status}.`;
     try {

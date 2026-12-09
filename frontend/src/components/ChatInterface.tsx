@@ -1,25 +1,25 @@
 "use client";
 
 /**
- * Primary chat UI component for Finance Copilot (Phase 1).
+ * Primary chat UI component for Finance Copilot (Phase 2.3).
  *
  * Architectural notes:
- * - Conversation history is stored strictly in local React state (`useState`) —
- *   no browser storage, cookies, or database persistence is used in Phase 1.
- * - Network calls are delegated to `sendChatMessage` in `@/lib/api`.
- * - Assistant replies clearly display a `Mock Response` label whenever `is_mock`
- *   is true so placeholder output is never mistaken for financial advice.
+ * - Conversation history stays strictly in local React state (`useState`) — no
+ *   database or browser storage persistence is used in Phase 2.3.
+ * - Clearly distinguishes live AI responses (`is_mock === false`) from offline
+ *   mock replies (`is_mock === true`) and surfaces truncation warnings explicitly.
+ * - Preserves the minimal Phase 1 layout while updating labels for experimental AI use.
  */
 
 import React, { FormEvent, useEffect, useRef, useState } from "react";
 
-import { sendChatMessage } from "@/lib/api";
-import type { ConversationMessage } from "@/types/chat";
+import { fetchBackendHealth, sendChatMessage } from "@/lib/api";
+import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
 import styles from "./ChatInterface.module.css";
 
-/** Default educational disclaimer displayed before and alongside backend responses. */
+/** Default experimental educational disclaimer shown persistently in the footer. */
 const DEFAULT_FINANCIAL_DISCLAIMER =
-  "Finance Copilot provides general financial information for educational purposes only and does not constitute personalized financial, investment, tax, or legal advice.";
+  "Finance Copilot is an experimental financial education assistant. Responses are for general educational purposes only, do not constitute personalized financial, investment, tax, or legal advice, and any numerical estimates or calculations are not independently verified.";
 
 export default function ChatInterface(): React.JSX.Element {
   // Local-only React state holding the ordered list of user and assistant turns.
@@ -33,26 +33,56 @@ export default function ChatInterface(): React.JSX.Element {
   // Tracks whether a `POST /chat` request is currently in flight.
   const [isSendingMessage, setIsSendingMessage] = useState<boolean>(false);
 
-  // Holds any human-readable network or validation error message.
+  // Holds any human-readable network, validation, or AI provider error message.
   const [requestErrorMessage, setRequestErrorMessage] = useState<string | null>(
     null
   );
 
-  // Updates dynamically if the backend provides an updated disclaimer string.
+  // Updates dynamically if the backend returns an updated disclaimer string.
   const [activeDisclaimer, setActiveDisclaimer] = useState<string>(
     DEFAULT_FINANCIAL_DISCLAIMER
   );
+
+  // Tracks lightweight backend readiness metadata from `GET /health` for the header badge.
+  const [backendHealth, setBackendHealth] =
+    useState<HealthResponsePayload | null>(null);
 
   // Reference used to keep the newest message scrolled into view smoothly.
   const feedBottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    let isMounted = true;
+    fetchBackendHealth().then((healthData) => {
+      if (isMounted && healthData) {
+        setBackendHealth(healthData);
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
     feedBottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [conversationMessages, isSendingMessage]);
 
+  /** Compute concise header badge text and styling reflecting live AI vs. mock mode. */
+  function getHeaderBadgeInfo(): { label: string; isLiveAi: boolean } {
+    if (!backendHealth) {
+      return { label: "Experimental AI · Educational", isLiveAi: true };
+    }
+    if (backendHealth.llm_connected) {
+      return { label: "Experimental AI · Live", isLiveAi: true };
+    }
+    if (backendHealth.llm_provider === "mock") {
+      return { label: "Offline Mock Mode", isLiveAi: false };
+    }
+    return { label: "AI Configuration Needed", isLiveAi: false };
+  }
+
   /**
-   * Handle form submission: append the user's message locally, send it to the
-   * FastAPI `/chat` endpoint, and render either the mock response or an error banner.
+   * Handle form submission: append the user's message locally, invoke `POST /chat`,
+   * and render the AI/mock reply (including any truncation notice) or an error banner.
    */
   async function handleSendMessage(
     formEvent: FormEvent<HTMLFormElement>
@@ -67,7 +97,7 @@ export default function ChatInterface(): React.JSX.Element {
     // Clear prior errors before starting a new request cycle.
     setRequestErrorMessage(null);
 
-    // Construct and append the user's message immediately for responsive UX.
+    // Append the user's message immediately for responsive UX.
     const outgoingUserMessage: ConversationMessage = {
       id: `user-${Date.now()}`,
       senderRole: "user",
@@ -86,12 +116,15 @@ export default function ChatInterface(): React.JSX.Element {
       // Send the prompt to FastAPI's `POST /chat` endpoint.
       const backendResponse = await sendChatMessage(trimmedInput);
 
-      // Append the clearly labeled mock response returned by the backend service.
+      // Append the assistant message with explicit AI vs. mock and truncation metadata.
       const incomingAssistantMessage: ConversationMessage = {
         id: `assistant-${Date.now()}`,
         senderRole: "assistant",
         content: backendResponse.reply,
         isMockResponse: backendResponse.is_mock,
+        modelName: backendResponse.model,
+        wasTruncated: Boolean(backendResponse.was_truncated),
+        truncationNotice: backendResponse.truncation_notice,
         createdAtIso: backendResponse.timestamp,
       };
 
@@ -104,7 +137,7 @@ export default function ChatInterface(): React.JSX.Element {
         setActiveDisclaimer(backendResponse.disclaimer);
       }
     } catch (caughtError: unknown) {
-      // Restore the user's text to the input box if sending failed so they don't lose work.
+      // Restore the user's draft text on failure so they can retry without retyping.
       setDraftMessage(trimmedInput);
 
       const readableError =
@@ -117,6 +150,8 @@ export default function ChatInterface(): React.JSX.Element {
     }
   }
 
+  const headerBadge = getHeaderBadgeInfo();
+
   return (
     <main className={styles.pageWrapper}>
       <section className={styles.chatCard} aria-label="Finance Copilot Chat">
@@ -125,10 +160,17 @@ export default function ChatInterface(): React.JSX.Element {
           <div className={styles.brandGroup}>
             <h1 className={styles.productTitle}>Finance Copilot</h1>
             <p className={styles.subtitle}>
-              Educational personal finance, budgeting, savings &amp; planning assistant
+              Experimental financial education assistant · calculations are not
+              independently verified
             </p>
           </div>
-          <span className={styles.phaseBadge}>Phase 1 · Mock Pipeline</span>
+          <span
+            className={`${styles.phaseBadge} ${
+              headerBadge.isLiveAi ? styles.aiStatusBadge : styles.mockStatusBadge
+            }`}
+          >
+            {headerBadge.label}
+          </span>
         </header>
 
         {/* Scrollable Conversation History */}
@@ -144,9 +186,10 @@ export default function ChatInterface(): React.JSX.Element {
                 Welcome to Finance Copilot
               </p>
               <p className={styles.emptyStateDescription}>
-                Send a test question below (for example, &ldquo;How should I start
-                a monthly budget?&rdquo;) to verify the frontend-to-backend
-                pipeline. Responses in Phase 1 are clearly labeled mock replies.
+                Ask an educational question about budgeting, savings, loans,
+                investing, taxation concepts, or retirement planning. This is an
+                experimental AI assistant—any numerical estimates are illustrative
+                and not independently verified.
               </p>
             </div>
           ) : (
@@ -161,8 +204,14 @@ export default function ChatInterface(): React.JSX.Element {
                 >
                   <div className={styles.messageMeta}>
                     <span>{isUser ? "You" : "Finance Copilot"}</span>
-                    {!isUser && messageItem.isMockResponse && (
+                    {!isUser && messageItem.isMockResponse === true && (
                       <span className={styles.mockTag}>Mock Response</span>
+                    )}
+                    {!isUser && messageItem.isMockResponse === false && (
+                      <span className={styles.aiTag}>AI Response</span>
+                    )}
+                    {!isUser && messageItem.wasTruncated && (
+                      <span className={styles.truncatedTag}>Truncated</span>
                     )}
                   </div>
                   <div
@@ -171,6 +220,12 @@ export default function ChatInterface(): React.JSX.Element {
                     }`}
                   >
                     {messageItem.content}
+                    {!isUser && messageItem.wasTruncated && (
+                      <div className={styles.truncationNotice} role="note">
+                        {messageItem.truncationNotice ||
+                          "This response reached the maximum length limit and may be incomplete."}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -180,7 +235,7 @@ export default function ChatInterface(): React.JSX.Element {
           {/* Explicit Loading State */}
           {isSendingMessage && (
             <div className={styles.loadingBubble} role="status">
-              Waiting for Finance Copilot backend response…
+              Generating educational response…
             </div>
           )}
 

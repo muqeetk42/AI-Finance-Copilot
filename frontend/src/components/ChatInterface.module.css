@@ -63,6 +63,15 @@
   font-size: 0.75rem;
   font-weight: 600;
   border-radius: 999px;
+}
+
+.aiStatusBadge {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.mockStatusBadge {
   background-color: var(--badge-mock-bg);
   color: var(--badge-mock-text);
   border: 1px solid var(--badge-mock-border);
@@ -131,6 +140,36 @@
   background-color: var(--badge-mock-bg);
   color: var(--badge-mock-text);
   border: 1px solid var(--badge-mock-border);
+}
+
+.aiTag {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.truncatedTag {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
+}
+
+.truncationNotice {
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  background-color: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fed7aa;
 }
 
 .messageBubble {
