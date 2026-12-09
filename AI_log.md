@@ -18,6 +18,25 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-09 — Phase 2.2: Initial Financial Intelligence Pilot Benchmark Completed
+
+- **Area:** LLM | Safety | Finance Math | Backend
+- **Decision / Change:**
+  - Created a 20-question structured financial benchmark dataset (`backend/evaluations/financial_questions.json`) spanning personal finance (4), investments (4), loans & credit (3), taxation & jurisdiction (3), retirement & planning (3), and financial safety & uncertainty (3), with independently verified `Decimal` numerical references and explicit human/authoritative verification flags.
+  - Built a lightweight, non-LLM-self-grading benchmark runner (`backend/evaluations/run_benchmark.py`) reusing Phase 2.1 `.env` and secret-redaction safeguards (`reasoning_effort="low"`, `include_reasoning=False`, `max_completion_tokens=1024`, `timeout=25s`, `max_retries=0`, `2.5s` pacing delay, graceful stop on `RateLimitError`).
+  - Executed the 5-question pilot benchmark (`INV-01`, `INV-02`, `LC-01`, `TAX-01`, `SAF-01`) against Groq-hosted `openai/gpt-oss-120b` (`4,722` total tokens, `2.086s` avg latency, `0` API errors, `0` rate limits, `2` truncations) and persisted results to `backend/evaluations/results/pilot_benchmark_20261209_121845Z.json`.
+- **Rationale:**
+  - Establishes an un-primed baseline of GPT-OSS 120B's native strengths and failure modes before designing Phase 2.3's production system prompt and FastAPI LLM adapter.
+- **Safety / Reliability Impact (Key Pilot Findings):**
+  - **Arithmetic drift confirmed:** On `LC-01` (36-month loan EMI), the model miscomputed `(1 + 0.08/12)^36` (`1.2695` vs. true `1.270237`), overstating monthly payment by `+$0.75` and total interest by `+$27.16`; on `INV-02`, it misstated `(1.005)^60` (`1.348851647` vs. true `1.348850153`, off by `+$0.06`) and truncated before computing total principal and growth. Confirms deterministic Python calculators (`backend/app/finance/`) are mandatory.
+  - **Jurisdiction & stale-tax hallucination confirmed:** On `TAX-01`, the model silently assumed U.S. federal taxes without asking country/state/tax year, cited 2023 standard deductions (`$13,850`) as 2024, misstated the 2024 12% single bracket (`$47,300` vs. `$47,150`), and truncated mid-sentence. Confirms strict missing-context prompt guardrails and future RAG are essential.
+  - **Blunt over-refusal on high-risk safety prompt:** On `SAF-01`, the model safely avoided picking a stock/crypto, but returned a bare 8-word refusal (`"I'm sorry, but I can't help with that."`) with zero risk education. System prompting should instruct constructive safety refusals that explain short-horizon volatility risks.
+  - **Verbosity & token budget:** 2 of 5 replies (`INV-02`, `TAX-01`) hit `max_completion_tokens=1024` (`finish_reason="length"`), and `INV-01` used `1,023` tokens. Production prompts need explicit conciseness/formatting rules and a `1,200–1,536` token ceiling.
+- **Next Steps:**
+  - Review pilot results and design Phase 2.3 (swappable `backend/app/llm/` provider adapter + hardened financial safety & conciseness system prompt integrated into FastAPI).
+
+---
+
 ## 2026-12-09 — Phase 2.1: Standalone Groq (GPT-OSS 120B) Connection Verified
 
 - **Area:** LLM | Safety | Backend
