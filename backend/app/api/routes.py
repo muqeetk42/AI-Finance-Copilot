@@ -1,33 +1,33 @@
-"""FastAPI route handlers for health checks and chat interaction.
+"""FastAPI route handlers for health verification and chat interactions.
 
-This layer stays intentionally thin: it validates HTTP payloads via Pydantic,
-delegates logic to `app.services.chat_service`, and returns typed responses.
+Routes remain strictly thin and provider-agnostic: they validate incoming payloads
+with Pydantic, delegate to `request.app.state.chat_service`, and return typed schemas.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
-from app.core.config import application_settings
 from app.schemas.chat import ChatRequest, ChatResponse, ErrorResponse, HealthResponse
-from app.services.chat_service import generate_mock_chat_response
+from app.services.chat_service import ChatService
 
-# Group core endpoints on a dedicated router so `main.py` stays clean and modular.
+# Modular router mounted by `app/main.py`.
 api_router = APIRouter()
+
+
+def _get_chat_service(request: Request) -> ChatService:
+    """Retrieve the application-scoped ChatService instance cleanly."""
+    return request.app.state.chat_service
 
 
 @api_router.get(
     "/health",
     response_model=HealthResponse,
-    summary="Verify backend server status",
+    summary="Verify backend server status and configured LLM readiness",
     tags=["System"],
 )
-def get_health_status() -> HealthResponse:
-    """Return current server readiness and Phase 1 operational metadata."""
-    return HealthResponse(
-        status="ok",
-        service=application_settings.application_name,
-        phase=application_settings.current_phase,
-        llm_connected=False,
-    )
+async def get_health_status(request: Request) -> HealthResponse:
+    """Return server readiness and active provider metadata without calling external APIs."""
+    chat_service = _get_chat_service(request)
+    return chat_service.get_health_status()
 
 
 @api_router.post(
@@ -35,11 +35,19 @@ def get_health_status() -> HealthResponse:
     response_model=ChatResponse,
     responses={
         422: {"model": ErrorResponse, "description": "Request validation failed."},
+        429: {"model": ErrorResponse, "description": "Upstream AI rate limit reached."},
+        502: {"model": ErrorResponse, "description": "Upstream AI returned an empty or unexpected response."},
+        503: {"model": ErrorResponse, "description": "AI service configuration, auth, model, or network failure."},
+        504: {"model": ErrorResponse, "description": "Upstream AI request timed out."},
         500: {"model": ErrorResponse, "description": "Unexpected internal server error."},
     },
-    summary="Send a message to Finance Copilot (Phase 1 mock response)",
+    summary="Send a financial education question to Finance Copilot",
     tags=["Chat"],
 )
-def post_chat_message(chat_request: ChatRequest) -> ChatResponse:
-    """Accept a validated user message and return a clearly labeled mock reply."""
-    return generate_mock_chat_response(user_message=chat_request.message)
+async def post_chat_message(
+    chat_request: ChatRequest,
+    request: Request,
+) -> ChatResponse:
+    """Accept a validated user message and return an AI or mock response via ChatService."""
+    chat_service = _get_chat_service(request)
+    return await chat_service.generate_chat_response(user_message=chat_request.message)

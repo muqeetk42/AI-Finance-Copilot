@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 1 backend API for Finance Copilot. Provides health verification and a clearly labeled mock chat pipeline prior to LLM integration.",
-    "version": "0.1.0"
+    "description": "Phase 2.3 backend API for Finance Copilot. Connects validated user prompts to a swappable open-weight LLM provider abstraction (Groq or offline mock) with educational financial safety guardrails.",
+    "version": "0.2.3"
   },
   "paths": {
     "/health": {
@@ -11,8 +11,8 @@
         "tags": [
           "System"
         ],
-        "summary": "Verify backend server status",
-        "description": "Return current server readiness and Phase 1 operational metadata.",
+        "summary": "Verify backend server status and configured LLM readiness",
+        "description": "Return server readiness and active provider metadata without calling external APIs.",
         "operationId": "get_health_status_health_get",
         "responses": {
           "200": {
@@ -33,8 +33,8 @@
         "tags": [
           "Chat"
         ],
-        "summary": "Send a message to Finance Copilot (Phase 1 mock response)",
-        "description": "Accept a validated user message and return a clearly labeled mock reply.",
+        "summary": "Send a financial education question to Finance Copilot",
+        "description": "Accept a validated user message and return an AI or mock response via ChatService.",
         "operationId": "post_chat_message_chat_post",
         "requestBody": {
           "content": {
@@ -59,6 +59,46 @@
           },
           "422": {
             "description": "Request validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Upstream AI rate limit reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream AI returned an empty or unexpected response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "AI service configuration, auth, model, or network failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Upstream AI request timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -108,13 +148,13 @@
           "reply": {
             "type": "string",
             "title": "Reply",
-            "description": "Clearly labeled Phase 1 mock assistant message (not real financial advice)."
+            "description": "Final assistant message text (never contains internal reasoning)."
           },
           "is_mock": {
             "type": "boolean",
             "title": "Is Mock",
-            "description": "Explicit flag confirming this reply was generated without a live LLM.",
-            "default": true
+            "description": "True only when served by the offline mock provider; False for live AI replies.",
+            "default": false
           },
           "disclaimer": {
             "type": "string",
@@ -126,6 +166,78 @@
             "format": "date-time",
             "title": "Timestamp",
             "description": "UTC timestamp when the backend created the response."
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "description": "LLM provider that generated this response ('groq' or 'mock').",
+            "default": "mock"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "Model identifier that produced the reply."
+          },
+          "finish_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Reason",
+            "description": "Provider finish reason (for example: 'stop' or 'length')."
+          },
+          "was_truncated": {
+            "type": "boolean",
+            "title": "Was Truncated",
+            "description": "True if the model reached its completion token limit before finishing.",
+            "default": false
+          },
+          "truncation_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncation Notice",
+            "description": "User-facing notice displayed when `was_truncated` is True."
+          },
+          "latency_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Seconds",
+            "description": "Round-trip provider generation time in seconds."
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenUsageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Token consumption breakdown for this completion."
           }
         },
         "type": "object",
@@ -147,7 +259,7 @@
           "detail": {
             "type": "string",
             "title": "Detail",
-            "description": "Specific explanation of what went wrong and how to fix the request."
+            "description": "Clean, sanitized explanation of what went wrong without leaking secrets."
           }
         },
         "type": "object",
@@ -156,7 +268,7 @@
           "detail"
         ],
         "title": "ErrorResponse",
-        "description": "Standardized error payload returned when validation or server errors occur."
+        "description": "Standardized error payload returned when validation or provider errors occur."
       },
       "HealthResponse": {
         "properties": {
@@ -180,8 +292,26 @@
           "llm_connected": {
             "type": "boolean",
             "title": "Llm Connected",
-            "description": "False in Phase 1 because responses use a deterministic mock pipeline.",
+            "description": "True when a live LLM provider (such as Groq) is configured with valid credentials.",
             "default": false
+          },
+          "llm_provider": {
+            "type": "string",
+            "title": "Llm Provider",
+            "description": "Configured LLM provider identifier ('groq' or 'mock').",
+            "default": "mock"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "Configured model identifier served by the active provider."
           }
         },
         "type": "object",
@@ -191,6 +321,34 @@
         ],
         "title": "HealthResponse",
         "description": "Response payload returned by `GET /health` to confirm server readiness."
+      },
+      "TokenUsageResponse": {
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "description": "Number of prompt/input tokens processed by the model.",
+            "default": 0
+          },
+          "completion_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Completion Tokens",
+            "description": "Number of completion tokens generated by the model.",
+            "default": 0
+          },
+          "total_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tokens",
+            "description": "Total tokens billed/counted for this request.",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "TokenUsageResponse",
+        "description": "Token consumption metrics reported by the LLM provider for a single turn."
       }
     }
   }

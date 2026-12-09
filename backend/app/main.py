@@ -1,11 +1,13 @@
-"""Main FastAPI application entry point for Finance Copilot.
+"""Main FastAPI application entry point for Finance Copilot (Phase 2.3).
 
-Configures CORS middleware for local Next.js communication, registers modular API
-routes, exposes FastAPI's generated OpenAPI contract, and attaches structured
-JSON error handlers for predictable client-side error handling.
+Configures local CORS middleware, attaches the application-scoped ChatService
+with async lifespan cleanup, mounts thin API routes, exposes FastAPI's generated
+OpenAPI contract, and translates validation/provider errors into clean JSON.
 """
 
+from contextlib import asynccontextmanager
 import logging
+from typing import AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -13,32 +15,78 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import api_router
-from app.core.config import application_settings
+from app.core.config import ApplicationSettings, application_settings
+from app.llm.base import LLMProviderError
 from app.schemas.chat import ErrorResponse
+from app.services.chat_service import ChatService
 
-# Configure standard module-level logger so unexpected backend errors are visible in logs.
+# Configure concise structured logging for operational visibility (never logs secrets).
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
 logger = logging.getLogger("finance_copilot")
 
 
-def create_application() -> FastAPI:
-    """Instantiate and configure the FastAPI application."""
+def create_application(
+    *,
+    settings: ApplicationSettings | None = None,
+    chat_service: ChatService | None = None,
+) -> FastAPI:
+    """Instantiate and configure the FastAPI ASGI application.
+
+    Accepting optional `settings` and `chat_service` enables clean offline tests
+    using `MockLLMProvider` or mocked Groq clients without mutating global state.
+    """
+    active_settings = settings or application_settings
+    active_chat_service = chat_service or ChatService(settings=active_settings)
+
+    @asynccontextmanager
+    async def application_lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        """Manage startup wiring and clean shutdown of async provider HTTP pools."""
+        app_instance.state.chat_service = active_chat_service
+        try:
+            yield
+        finally:
+            await active_chat_service.close()
+
     fastapi_app = FastAPI(
-        title=application_settings.application_name,
-        version=application_settings.application_version,
+        title=active_settings.application_name,
+        version=active_settings.application_version,
         description=(
-            "Phase 1 backend API for Finance Copilot. Provides health verification "
-            "and a clearly labeled mock chat pipeline prior to LLM integration."
+            "Phase 2.3 backend API for Finance Copilot. Connects validated user prompts "
+            "to a swappable open-weight LLM provider abstraction (Groq or offline mock) "
+            "with educational financial safety guardrails."
         ),
+        lifespan=application_lifespan,
     )
 
-    # Enable CORS for local Next.js development origins (`http://localhost:3000` by default).
+    # Also attach immediately so direct ASGI/TestClient calls without lifespan context still resolve.
+    fastapi_app.state.chat_service = active_chat_service
+
+    # Enable CORS for trusted local Next.js origins.
     fastapi_app.add_middleware(
         CORSMiddleware,
-        allow_origins=application_settings.allowed_cors_origins,
+        allow_origins=active_settings.allowed_cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Accept"],
     )
+
+    @fastapi_app.exception_handler(LLMProviderError)
+    async def handle_llm_provider_error(
+        _request: Request,
+        provider_error: LLMProviderError,
+    ) -> JSONResponse:
+        """Return sanitized JSON errors for all upstream AI and configuration failures."""
+        error_payload = ErrorResponse(
+            error=provider_error.error_title,
+            detail=provider_error.public_message,
+        )
+        return JSONResponse(
+            status_code=provider_error.http_status_code,
+            content=error_payload.model_dump(),
+        )
 
     @fastapi_app.exception_handler(RequestValidationError)
     async def handle_validation_error(
@@ -82,7 +130,9 @@ def create_application() -> FastAPI:
         unexpected_exception: Exception,
     ) -> JSONResponse:
         """Catch unhandled server exceptions without leaking internal stack traces to clients."""
-        logger.exception("Unhandled error while processing request: %s", unexpected_exception)
+        logger.exception(
+            "Unhandled server exception (type=%s)", type(unexpected_exception).__name__
+        )
         error_payload = ErrorResponse(
             error="Internal Server Error",
             detail="An unexpected server error occurred. Please try again shortly.",
@@ -92,7 +142,7 @@ def create_application() -> FastAPI:
             content=error_payload.model_dump(),
         )
 
-    # Register the modular route handlers (`/health` and `/chat`).
+    # Register modular route handlers (`/health` and `/chat`).
     fastapi_app.include_router(api_router)
 
     return fastapi_app
