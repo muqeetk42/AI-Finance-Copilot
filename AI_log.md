@@ -18,6 +18,24 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-09 — Phase 2.1: Standalone Groq (GPT-OSS 120B) Connection Verified
+
+- **Area:** LLM | Safety | Backend
+- **Decision / Change:**
+  - Installed the official `groq` Python SDK (`groq==1.7.0`) in `backend/.venv` and recorded it in `backend/requirements.txt`.
+  - Updated `backend/.env.example` with non-secret placeholders (`LLM_PROVIDER=groq`, `GROQ_API_KEY=your_groq_api_key_here`, `GROQ_MODEL=openai/gpt-oss-120b`).
+  - Implemented a standalone connection verification script (`backend/scripts/test_groq_connection.py`) with working-directory-independent `.env` resolution, secret-redacting error handlers, `reasoning_effort="low"`, `include_reasoning=False`, `max_completion_tokens=600`, `timeout=25.0s`, and `max_retries=0`.
+  - Executed a single live verification call to `openai/gpt-oss-120b` (`1.962s`, `122` input tokens, `600` output tokens, `722` total tokens).
+- **Rationale:**
+  - Isolates provider authentication, parameter compatibility, quota behavior, and error handling before touching the FastAPI application or frontend.
+- **Safety / Reliability Impact:**
+  - Verified `backend/.env` remains git-ignored and no secret values are logged or printed on stdout/stderr.
+  - Observed that `max_completion_tokens=600` accounts for both low-effort internal reasoning tokens and visible output tokens on `openai/gpt-oss-120b`; recommending `800–1024` tokens when integrating into `chat_service` in Phase 2.2 so longer educational examples never clip at the tail.
+- **Next Steps:**
+  - Await approval for Phase 2.2 (modular `backend/app/llm/` provider integration into FastAPI).
+
+---
+
 ## 2026-12-06 — Phase 1: Minimal Working Application Implemented
 
 - **Area:** Backend | Frontend | Architecture | Safety

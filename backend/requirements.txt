@@ -5,6 +5,9 @@ uvicorn>=0.32.0,<1.0.0
 # Local environment file loader (reads backend/.env safely)
 python-dotenv>=1.0.1,<2.0.0
 
+# Official Groq Python SDK for open-weight LLM inference
+groq>=1.0.0,<2.0.0
+
 # Testing dependencies for FastAPI TestClient
 pytest>=8.0.0,<10.0.0
 httpx>=0.27.0,<1.0.0
