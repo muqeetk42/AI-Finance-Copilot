@@ -18,6 +18,25 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-09 — Phase 2.3: Modular LLM Integration into Finance Copilot Completed
+
+- **Area:** LLM | Backend | Frontend | Safety | Architecture
+- **Decision / Change:**
+  - Implemented a framework-free provider abstraction inside `backend/app/llm/` (`base.py`, `groq_provider.py`, `mock_provider.py`, `factory.py`, `__init__.py`) supporting `LLM_PROVIDER=groq` (`groq.AsyncGroq` with `reasoning_effort="low"`, `include_reasoning=False`, `max_completion_tokens=1536`, `timeout=25s`, `max_retries=0`) and `LLM_PROVIDER=mock`, with zero silent fallback from Groq to mock.
+  - Created a centralized, editable financial system prompt (`backend/app/core/prompts.py`) addressing all Phase 2.2 pilot gaps (missing jurisdiction/tax-year clarification, illustrative-vs-verified numerical humility, constructive safety refusals, and avoiding raw LaTeX).
+  - Updated `ChatService`, backward-compatible Pydantic schemas (`HealthResponse`, `ChatResponse`, `TokenUsageResponse`), thin async FastAPI routes, `lifespan` client cleanup, and centralized `LLMProviderError` handlers (`429`, `502`, `503`, `504`), and regenerated `shared/contracts/openapi.json`.
+  - Applied minimal frontend updates (`frontend/src/types/chat.ts`, `lib/api.ts`, `components/ChatInterface.tsx`, `ChatInterface.module.css`, `app/layout.tsx`) to display dynamic `Experimental AI · Live` vs. `Offline Mock Mode` status badges, `AI Response` vs. `Mock Response` tags, explicit `Truncated` notices, and the experimental unverified-calculations disclaimer.
+  - Added 20 offline `pytest` tests (`backend/tests/test_api.py`, `backend/tests/test_llm.py`) and verified 3 live fictional end-to-end questions in the browser (`3,836` total tokens, `2.051s` avg latency, `0` truncations, `0` errors).
+- **Rationale:**
+  - Using `AsyncGroq` keeps FastAPI non-blocking without adding heavy frameworks like LangChain; typed `LLMProviderError` subclasses keep routes and UI cleanly decoupled from Groq SDK internals and prevent secret leaks.
+- **Safety / Reliability Impact:**
+  - Live E2E verification confirmed clear improvements over Phase 2.2: Q2 (ambiguous salary/stock tax) asked for country, state/province, filing status, deductions, and tax year instead of silently fabricating U.S. tax tables; Q3 (short-term tuition speculation) gave a constructive risk explanation instead of a bare 8-word refusal; Q1 eliminated raw LaTeX and marked calculations as illustrative estimates.
+  - Identified minor remaining polish items: (1) assistant bubbles currently display raw Markdown characters (`**`, `###`, pipe tables) as plain text because no Markdown renderer is installed yet; (2) on Q3 the model still suggested an illustrative `$20–22k / $3–5k` split and approximate `3–4%` savings yields—we should tighten the prompt in a future iteration to avoid suggesting concrete dollar splits or citing rough interest rates on unsafe short-term bets.
+- **Next Steps:**
+  - Await approval for Phase 3 (deterministic Python financial calculators in `backend/app/finance/` and optional Markdown rendering / conversation context).
+
+---
+
 ## 2026-12-09 — Phase 2.2: Initial Financial Intelligence Pilot Benchmark Completed
 
 - **Area:** LLM | Safety | Finance Math | Backend
