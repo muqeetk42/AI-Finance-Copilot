@@ -1,7 +1,7 @@
-"""Application configuration and financial safety constants.
+"""Application configuration and financial safety constants for Finance Copilot.
 
-Loads environment variables from `backend/.env` (if present) without requiring
-external database or LLM credentials during Phase 1.
+Loads environment variables from `backend/.env` reliably regardless of working
+directory, exposes configurable LLM settings, and never logs or prints secrets.
 """
 
 from pathlib import Path
@@ -9,30 +9,68 @@ import os
 
 from dotenv import load_dotenv
 
-# Resolve the backend root directory (`backend/`) relative to this file so `.env`
-# is loaded reliably regardless of the directory from which uvicorn is launched.
+# Resolve `backend/` relative to this module so `.env` loads from any working directory.
 BACKEND_ROOT_DIRECTORY = Path(__file__).resolve().parents[2]
 DOTENV_FILE_PATH = BACKEND_ROOT_DIRECTORY / ".env"
 
-# Load local environment variables without overriding explicitly exported shell vars.
+# Load local `.env` values without overriding explicitly set shell environment variables.
 load_dotenv(dotenv_path=DOTENV_FILE_PATH, override=False)
+
+# Placeholder values copied verbatim from `.env.example` are treated as unconfigured keys.
+INVALID_API_KEY_PLACEHOLDERS: frozenset[str] = frozenset(
+    {"your_groq_api_key_here", "changeme", "placeholder", "your_api_key_here"}
+)
+
+
+def _parse_boolean_env(variable_name: str, default_value: bool) -> bool:
+    """Parse a boolean environment variable safely with a deterministic fallback."""
+    raw_value = os.getenv(variable_name)
+    if raw_value is None or not raw_value.strip():
+        return default_value
+    return raw_value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_int_env(variable_name: str, default_value: int, minimum_value: int) -> int:
+    """Parse an integer environment variable safely, enforcing a lower bound."""
+    raw_value = os.getenv(variable_name)
+    if raw_value is None or not raw_value.strip():
+        return default_value
+    try:
+        parsed_value = int(raw_value.strip())
+    except ValueError:
+        return default_value
+    return max(parsed_value, minimum_value)
+
+
+def _parse_float_env(
+    variable_name: str, default_value: float, minimum_value: float
+) -> float:
+    """Parse a floating-point environment variable safely, enforcing a lower bound."""
+    raw_value = os.getenv(variable_name)
+    if raw_value is None or not raw_value.strip():
+        return default_value
+    try:
+        parsed_value = float(raw_value.strip())
+    except ValueError:
+        return default_value
+    return max(parsed_value, minimum_value)
 
 
 class ApplicationSettings:
-    """Centralized, strongly-named runtime settings for the FastAPI server."""
+    """Centralized runtime settings for the FastAPI server and LLM providers."""
 
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.1.0"
-        self.current_phase: str = "Phase 1 - Minimal Working Application (Mock Pipeline)"
+        self.application_version: str = "0.2.3"
+        self.current_phase: str = "Phase 2.3 - Modular LLM Integration"
 
-        # Server environment and network binding defaults for local development.
-        self.environment_name: str = os.getenv("APP_ENV", "development")
-        self.server_host: str = os.getenv("APP_HOST", "127.0.0.1")
-        self.server_port: int = int(os.getenv("APP_PORT", "8000"))
+        # Server environment and local host defaults.
+        self.environment_name: str = os.getenv("APP_ENV", "development").strip()
+        self.server_host: str = os.getenv("APP_HOST", "127.0.0.1").strip()
+        self.server_port: int = _parse_int_env("APP_PORT", 8000, minimum_value=1)
 
-        # Parse comma-separated CORS origins so the local Next.js frontend can call FastAPI.
+        # Comma-separated CORS origins trusted for browser access.
         raw_cors_origins: str = os.getenv(
             "CORS_ORIGINS",
             "http://localhost:3000,http://127.0.0.1:3000",
@@ -41,12 +79,51 @@ class ApplicationSettings:
             origin.strip() for origin in raw_cors_origins.split(",") if origin.strip()
         ]
 
+        # Active LLM provider selection ("groq" or "mock").
+        self.llm_provider: str = os.getenv("LLM_PROVIDER", "mock").strip().lower()
 
-# Canonical educational disclaimer included in every chat response for financial safety.
+        # Groq credentials and model identifier (never printed or exposed in responses).
+        self.groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
+        self.groq_model: str = os.getenv(
+            "GROQ_MODEL", "openai/gpt-oss-120b"
+        ).strip()
+
+        # Configurable inference guardrails matching Phase 2.3 defaults.
+        self.llm_reasoning_effort: str = (
+            os.getenv("LLM_REASONING_EFFORT", "low").strip().lower() or "low"
+        )
+        self.llm_include_reasoning: bool = _parse_boolean_env(
+            "LLM_INCLUDE_REASONING", default_value=False
+        )
+        self.llm_max_completion_tokens: int = _parse_int_env(
+            "LLM_MAX_COMPLETION_TOKENS", default_value=1536, minimum_value=64
+        )
+        self.llm_timeout_seconds: float = _parse_float_env(
+            "LLM_TIMEOUT_SECONDS", default_value=25.0, minimum_value=1.0
+        )
+        self.llm_max_retries: int = _parse_int_env(
+            "LLM_MAX_RETRIES", default_value=0, minimum_value=0
+        )
+
+    @property
+    def has_valid_groq_api_key(self) -> bool:
+        """Return True if GROQ_API_KEY is present and not a template placeholder."""
+        if not self.groq_api_key:
+            return False
+        return self.groq_api_key.lower() not in INVALID_API_KEY_PLACEHOLDERS
+
+
+def load_application_settings() -> ApplicationSettings:
+    """Create a fresh settings snapshot from the current process environment."""
+    return ApplicationSettings()
+
+
+# Canonical educational and experimental safety disclaimer included with every chat reply.
 FINANCIAL_SAFETY_DISCLAIMER: str = (
-    "Finance Copilot provides general financial information for educational purposes only "
-    "and does not offer personalized financial, investment, tax, or legal advice."
+    "Finance Copilot is an experimental financial education assistant. Responses are for "
+    "general educational purposes only, do not constitute personalized financial, investment, "
+    "tax, or legal advice, and any numerical estimates or calculations are not independently verified."
 )
 
-# Instantiate a module-level settings object for clean import across routes and app setup.
-application_settings = ApplicationSettings()
+# Default module-level settings instance used by the production ASGI entry point.
+application_settings = load_application_settings()
