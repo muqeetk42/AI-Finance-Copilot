@@ -1,12 +1,13 @@
 /**
  * Centralized HTTP client for communicating with the FastAPI backend.
- * Isolates network URLs, JSON serialization, and error normalization away from UI components.
+ * Isolates network URLs, JSON serialization, abort cancellation, and error normalization.
  */
 
 import type {
   ApiErrorPayload,
   ChatRequestPayload,
   ChatResponsePayload,
+  ConversationHistoryItem,
   HealthResponsePayload,
 } from "@/types/chat";
 
@@ -35,18 +36,24 @@ export async function fetchBackendHealth(): Promise<HealthResponsePayload | null
 }
 
 /**
- * Send a user chat message to `POST /chat` on the FastAPI backend.
+ * Send a user chat message (and optional bounded prior history) to `POST /chat`.
  *
  * @param userMessage - Non-empty text entered by the user.
+ * @param history - Optional chronological prior `user`/`assistant` turns.
+ * @param signal - Optional AbortSignal used when "New Chat" resets an in-flight turn.
  * @returns Parsed `ChatResponsePayload` from the backend.
- * @throws Error with a clean, human-readable message if the network or provider fails.
+ * @throws Error with a clean, human-readable message (or AbortError if cancelled).
  */
 export async function sendChatMessage(
-  userMessage: string
+  userMessage: string,
+  history?: ConversationHistoryItem[],
+  signal?: AbortSignal
 ): Promise<ChatResponsePayload> {
-  const requestBody: ChatRequestPayload = {
-    message: userMessage,
-  };
+  // Include `history` only when non-empty to keep single-turn requests minimal.
+  const requestBody: ChatRequestPayload =
+    history && history.length > 0
+      ? { message: userMessage, history }
+      : { message: userMessage };
 
   let httpResponse: Response;
 
@@ -59,8 +66,13 @@ export async function sendChatMessage(
         Accept: "application/json",
       },
       body: JSON.stringify(requestBody),
+      signal,
     });
-  } catch {
+  } catch (caughtError: unknown) {
+    // Propagate intentional request aborts (e.g., user clicked "New Chat") distinctly.
+    if (caughtError instanceof DOMException && caughtError.name === "AbortError") {
+      throw caughtError;
+    }
     // Catch network-level failures (e.g., backend server not running or blocked CORS origin).
     throw new Error(
       `Unable to reach the Finance Copilot backend at ${API_BASE_URL}. Please ensure the FastAPI server is running.`

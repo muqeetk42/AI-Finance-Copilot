@@ -1,12 +1,22 @@
 /**
- * TypeScript interfaces mirroring the FastAPI Phase 2.3 OpenAPI contract.
+ * TypeScript interfaces mirroring the FastAPI Phase 2.4 OpenAPI contract.
  * Kept strictly synchronized with `backend/app/schemas/chat.py` and
  * `shared/contracts/openapi.json`.
  */
 
+/** Allowed speaker roles in client-supplied conversation history. */
+export type ConversationHistoryRole = "user" | "assistant";
+
+/** Single chronological prior turn sent alongside a follow-up question. */
+export interface ConversationHistoryItem {
+  role: ConversationHistoryRole;
+  content: string;
+}
+
 /** Request body sent to `POST /chat`. */
 export interface ChatRequestPayload {
   message: string;
+  history?: ConversationHistoryItem[];
 }
 
 /** Token consumption breakdown returned alongside live AI completions. */
@@ -29,6 +39,7 @@ export interface ChatResponsePayload {
   truncation_notice?: string | null;
   latency_seconds?: number | null;
   usage?: TokenUsagePayload | null;
+  context_messages_used?: number;
 }
 
 /** Response body returned by `GET /health`. */
@@ -47,10 +58,10 @@ export interface ApiErrorPayload {
   detail?: string;
 }
 
-/** Represents a single turn stored in local React conversation state only. */
+/** Represents a single turn stored strictly in local React conversation state. */
 export interface ConversationMessage {
   id: string;
-  senderRole: "user" | "assistant";
+  senderRole: ConversationHistoryRole;
   content: string;
   isMockResponse?: boolean;
   modelName?: string | null;

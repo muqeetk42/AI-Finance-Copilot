@@ -1,25 +1,47 @@
 "use client";
 
 /**
- * Primary chat UI component for Finance Copilot (Phase 2.3).
+ * Primary chat UI component for Finance Copilot (Phase 2.4).
  *
  * Architectural notes:
  * - Conversation history stays strictly in local React state (`useState`) — no
- *   database or browser storage persistence is used in Phase 2.3.
- * - Clearly distinguishes live AI responses (`is_mock === false`) from offline
- *   mock replies (`is_mock === true`) and surfaces truncation warnings explicitly.
- * - Preserves the minimal Phase 1 layout while updating labels for experimental AI use.
+ *   localStorage, cookies, or database persistence is used.
+ * - Sends a bounded, chronological slice of prior completed turns alongside each
+ *   follow-up question (default: up to 5 previous turns and 8,000 total chars).
+ * - Excludes errors, loading states, failed turns, and truncated responses from
+ *   outbound conversation history.
+ * - Includes a "New Chat" reset button backed by an AbortController and session
+ *   counter so an in-flight response can never leak into a newly reset conversation.
  */
 
 import React, { FormEvent, useEffect, useRef, useState } from "react";
 
 import { fetchBackendHealth, sendChatMessage } from "@/lib/api";
+import {
+  buildContextHistoryPayload,
+  DEFAULT_MAX_CONTEXT_CHARS,
+  DEFAULT_MAX_HISTORY_TURNS,
+  parsePositiveIntConfig,
+  shouldCommitAsyncResponse,
+} from "@/lib/conversation";
 import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
 import styles from "./ChatInterface.module.css";
 
 /** Default experimental educational disclaimer shown persistently in the footer. */
 const DEFAULT_FINANCIAL_DISCLAIMER =
   "Finance Copilot is an experimental financial education assistant. Responses are for general educational purposes only, do not constitute personalized financial, investment, tax, or legal advice, and any numerical estimates or calculations are not independently verified.";
+
+// Configurable client-side context limits matching backend defaults.
+const MAX_HISTORY_TURNS = parsePositiveIntConfig(
+  process.env.NEXT_PUBLIC_MAX_HISTORY_TURNS,
+  DEFAULT_MAX_HISTORY_TURNS,
+  0
+);
+const MAX_CONTEXT_CHARS = parsePositiveIntConfig(
+  process.env.NEXT_PUBLIC_MAX_CONTEXT_CHARS,
+  DEFAULT_MAX_CONTEXT_CHARS,
+  500
+);
 
 export default function ChatInterface(): React.JSX.Element {
   // Local-only React state holding the ordered list of user and assistant turns.
@@ -47,6 +69,13 @@ export default function ChatInterface(): React.JSX.Element {
   const [backendHealth, setBackendHealth] =
     useState<HealthResponsePayload | null>(null);
 
+  // Monotonically increasing session counter preventing stale in-flight replies
+  // from leaking into a freshly reset conversation after clicking "New Chat".
+  const conversationSessionIdRef = useRef<number>(0);
+
+  // Holds the AbortController for the currently active `POST /chat` request.
+  const activeAbortControllerRef = useRef<AbortController | null>(null);
+
   // Reference used to keep the newest message scrolled into view smoothly.
   const feedBottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
@@ -59,6 +88,7 @@ export default function ChatInterface(): React.JSX.Element {
     });
     return () => {
       isMounted = false;
+      activeAbortControllerRef.current?.abort();
     };
   }, []);
 
@@ -81,8 +111,28 @@ export default function ChatInterface(): React.JSX.Element {
   }
 
   /**
-   * Handle form submission: append the user's message locally, invoke `POST /chat`,
-   * and render the AI/mock reply (including any truncation notice) or an error banner.
+   * Reset the current conversation cleanly and invalidate any in-flight request
+   * so its eventual response or abort error can never appear in the fresh session.
+   */
+  function handleNewChat(): void {
+    // Advance the session token first so any resolving promise sees a mismatch.
+    conversationSessionIdRef.current += 1;
+
+    // Cancel any active HTTP fetch so the browser drops the stale response cleanly.
+    if (activeAbortControllerRef.current) {
+      activeAbortControllerRef.current.abort();
+      activeAbortControllerRef.current = null;
+    }
+
+    setConversationMessages([]);
+    setDraftMessage("");
+    setRequestErrorMessage(null);
+    setIsSendingMessage(false);
+  }
+
+  /**
+   * Handle form submission: capture bounded prior history before appending the new
+   * user turn, call `POST /chat`, and commit the reply only if the session is unchanged.
    */
   async function handleSendMessage(
     formEvent: FormEvent<HTMLFormElement>
@@ -94,12 +144,24 @@ export default function ChatInterface(): React.JSX.Element {
       return;
     }
 
-    // Clear prior errors before starting a new request cycle.
-    setRequestErrorMessage(null);
+    // Build chronological prior context BEFORE appending the current prompt so
+    // the latest user message is never duplicated inside `history`.
+    const outgoingHistory = buildContextHistoryPayload(
+      conversationMessages,
+      trimmedInput,
+      MAX_HISTORY_TURNS,
+      MAX_CONTEXT_CHARS
+    );
 
-    // Append the user's message immediately for responsive UX.
+    // Clear prior errors and snapshot the current session ID before awaiting I/O.
+    setRequestErrorMessage(null);
+    const requestSessionId = conversationSessionIdRef.current;
+    const requestAbortController = new AbortController();
+    activeAbortControllerRef.current = requestAbortController;
+
+    const outgoingUserMessageId = `user-${Date.now()}`;
     const outgoingUserMessage: ConversationMessage = {
-      id: `user-${Date.now()}`,
+      id: outgoingUserMessageId,
       senderRole: "user",
       content: trimmedInput,
       createdAtIso: new Date().toISOString(),
@@ -113,10 +175,22 @@ export default function ChatInterface(): React.JSX.Element {
     setIsSendingMessage(true);
 
     try {
-      // Send the prompt to FastAPI's `POST /chat` endpoint.
-      const backendResponse = await sendChatMessage(trimmedInput);
+      const backendResponse = await sendChatMessage(
+        trimmedInput,
+        outgoingHistory,
+        requestAbortController.signal
+      );
 
-      // Append the assistant message with explicit AI vs. mock and truncation metadata.
+      // Discard stale responses if the user clicked "New Chat" while awaiting the reply.
+      if (
+        !shouldCommitAsyncResponse(
+          requestSessionId,
+          conversationSessionIdRef.current
+        )
+      ) {
+        return;
+      }
+
       const incomingAssistantMessage: ConversationMessage = {
         id: `assistant-${Date.now()}`,
         senderRole: "assistant",
@@ -137,7 +211,25 @@ export default function ChatInterface(): React.JSX.Element {
         setActiveDisclaimer(backendResponse.disclaimer);
       }
     } catch (caughtError: unknown) {
-      // Restore the user's draft text on failure so they can retry without retyping.
+      // Ignore stale or intentionally aborted requests after a "New Chat" reset.
+      if (
+        !shouldCommitAsyncResponse(
+          requestSessionId,
+          conversationSessionIdRef.current
+        ) ||
+        (caughtError instanceof DOMException &&
+          caughtError.name === "AbortError")
+      ) {
+        return;
+      }
+
+      // Remove the failed user message so failed turns never contaminate future history,
+      // and restore the draft text into the input bar so the user can retry cleanly.
+      setConversationMessages((previousMessages) =>
+        previousMessages.filter(
+          (messageItem) => messageItem.id !== outgoingUserMessageId
+        )
+      );
       setDraftMessage(trimmedInput);
 
       const readableError =
@@ -146,16 +238,31 @@ export default function ChatInterface(): React.JSX.Element {
           : "An unexpected error occurred while contacting the backend.";
       setRequestErrorMessage(readableError);
     } finally {
-      setIsSendingMessage(false);
+      if (activeAbortControllerRef.current === requestAbortController) {
+        activeAbortControllerRef.current = null;
+      }
+      if (
+        shouldCommitAsyncResponse(
+          requestSessionId,
+          conversationSessionIdRef.current
+        )
+      ) {
+        setIsSendingMessage(false);
+      }
     }
   }
 
   const headerBadge = getHeaderBadgeInfo();
+  const canResetChat =
+    conversationMessages.length > 0 ||
+    draftMessage.length > 0 ||
+    requestErrorMessage !== null ||
+    isSendingMessage;
 
   return (
     <main className={styles.pageWrapper}>
       <section className={styles.chatCard} aria-label="Finance Copilot Chat">
-        {/* Top Product Header */}
+        {/* Top Product Header with Status Badge and New Chat Reset Button */}
         <header className={styles.header}>
           <div className={styles.brandGroup}>
             <h1 className={styles.productTitle}>Finance Copilot</h1>
@@ -164,13 +271,25 @@ export default function ChatInterface(): React.JSX.Element {
               independently verified
             </p>
           </div>
-          <span
-            className={`${styles.phaseBadge} ${
-              headerBadge.isLiveAi ? styles.aiStatusBadge : styles.mockStatusBadge
-            }`}
-          >
-            {headerBadge.label}
-          </span>
+          <div className={styles.headerActions}>
+            <span
+              className={`${styles.phaseBadge} ${
+                headerBadge.isLiveAi
+                  ? styles.aiStatusBadge
+                  : styles.mockStatusBadge
+              }`}
+            >
+              {headerBadge.label}
+            </span>
+            <button
+              type="button"
+              className={styles.newChatButton}
+              onClick={handleNewChat}
+              disabled={!canResetChat}
+            >
+              New Chat
+            </button>
+          </div>
         </header>
 
         {/* Scrollable Conversation History */}
@@ -187,8 +306,9 @@ export default function ChatInterface(): React.JSX.Element {
               </p>
               <p className={styles.emptyStateDescription}>
                 Ask an educational question about budgeting, savings, loans,
-                investing, taxation concepts, or retirement planning. This is an
-                experimental AI assistant—any numerical estimates are illustrative
+                investing, taxation concepts, or retirement planning—and feel
+                free to ask follow-up questions in this conversation. This is an
+                experimental AI assistant; numerical estimates are illustrative
                 and not independently verified.
               </p>
             </div>
@@ -264,7 +384,7 @@ export default function ChatInterface(): React.JSX.Element {
               name="message"
               aria-label="Ask a financial question"
               className={styles.messageInput}
-              placeholder="Ask a question about budgeting, savings, loans, or investing…"
+              placeholder="Ask a financial question or follow up on our conversation…"
               value={draftMessage}
               onChange={(changeEvent) =>
                 setDraftMessage(changeEvent.target.value)
