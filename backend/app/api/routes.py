@@ -1,4 +1,4 @@
-"""FastAPI route handlers for health verification and chat interactions.
+"""FastAPI route handlers for health verification and multi-turn chat interactions.
 
 Routes remain strictly thin and provider-agnostic: they validate incoming payloads
 with Pydantic, delegate to `request.app.state.chat_service`, and return typed schemas.
@@ -41,13 +41,16 @@ async def get_health_status(request: Request) -> HealthResponse:
         504: {"model": ErrorResponse, "description": "Upstream AI request timed out."},
         500: {"model": ErrorResponse, "description": "Unexpected internal server error."},
     },
-    summary="Send a financial education question to Finance Copilot",
+    summary="Send a financial education question (with optional conversation history)",
     tags=["Chat"],
 )
 async def post_chat_message(
     chat_request: ChatRequest,
     request: Request,
 ) -> ChatResponse:
-    """Accept a validated user message and return an AI or mock response via ChatService."""
+    """Accept a validated user message plus optional history and return a response via ChatService."""
     chat_service = _get_chat_service(request)
-    return await chat_service.generate_chat_response(user_message=chat_request.message)
+    return await chat_service.generate_chat_response(
+        user_message=chat_request.message,
+        conversation_history=chat_request.history,
+    )

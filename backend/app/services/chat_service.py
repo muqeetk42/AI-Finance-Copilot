@@ -1,12 +1,15 @@
-"""Chat orchestration service connecting validated requests to the configured LLM provider.
+"""Chat orchestration service connecting validated multi-turn requests to the LLM provider.
 
 Design principles:
-- Keeps HTTP routes completely decoupled from provider SDKs and system prompts.
-- Uses `create_llm_provider()` lazily so misconfigured live credentials surface cleanly
-  as structured API errors on `/chat` without blocking `/health` checks or silently
-  falling back to mock responses.
+- Keeps HTTP routes completely decoupled from provider SDKs, context windowing,
+  and system prompts.
+- Enforces configurable turn count (`llm_max_history_turns`) and total context
+  character (`llm_max_context_chars`) limits while preserving chronological order
+  and preventing duplication of the latest user message.
+- Uses `create_llm_provider()` lazily without ever silently falling back to mock.
 """
 
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import logging
 
@@ -16,9 +19,14 @@ from app.core.config import (
     application_settings,
 )
 from app.core.prompts import FINANCIAL_COPILOT_SYSTEM_PROMPT
-from app.llm.base import BaseLLMProvider
+from app.llm.base import BaseLLMProvider, LLMMessage
 from app.llm.factory import create_llm_provider
-from app.schemas.chat import ChatResponse, HealthResponse, TokenUsageResponse
+from app.schemas.chat import (
+    ChatResponse,
+    ConversationHistoryMessage,
+    HealthResponse,
+    TokenUsageResponse,
+)
 
 logger = logging.getLogger("finance_copilot.service.chat")
 
@@ -30,7 +38,7 @@ TRUNCATION_NOTICE_TEXT: str = (
 
 
 class ChatService:
-    """Provider-agnostic chat orchestration service for Finance Copilot."""
+    """Provider-agnostic multi-turn chat orchestration service for Finance Copilot."""
 
     def __init__(
         self,
@@ -47,6 +55,64 @@ class ChatService:
             # Never silently fall back to MockLLMProvider if Groq config is missing/invalid.
             self._llm_provider = create_llm_provider(self._settings)
         return self._llm_provider
+
+    def prepare_context_history(
+        self,
+        *,
+        user_message: str,
+        raw_history: Sequence[ConversationHistoryMessage],
+    ) -> list[LLMMessage]:
+        """Trim, deduplicate, and sanitize prior conversation history in chronological order.
+
+        Steps:
+        1. Normalize and keep only `user` and `assistant` messages with non-empty text.
+        2. Avoid duplicating the latest user prompt if the client included it at the tail.
+        3. Walk backwards from newest to oldest, retaining messages only while both
+           `llm_max_history_messages` (2 per turn) and `llm_max_context_chars` budgets allow.
+        4. Reverse retained messages back into strict chronological order (oldest -> newest).
+        """
+        max_history_messages = self._settings.llm_max_history_messages
+        max_context_chars = self._settings.llm_max_context_chars
+
+        if max_history_messages <= 0 or not raw_history:
+            return []
+
+        # Step 1: Convert validated schema items to immutable `LLMMessage` objects.
+        cleaned_history: list[LLMMessage] = []
+        for item in raw_history:
+            if item.role not in ("user", "assistant"):
+                continue
+            cleaned_text = item.content.strip()
+            if cleaned_text:
+                cleaned_history.append(LLMMessage(role=item.role, content=cleaned_text))
+
+        # Step 2: Deduplicate if the final history entry repeats the latest user message.
+        cleaned_latest_user_message = user_message.strip()
+        while (
+            cleaned_history
+            and cleaned_history[-1].role == "user"
+            and cleaned_history[-1].content == cleaned_latest_user_message
+        ):
+            cleaned_history.pop()
+
+        # Step 3: Enforce turn count and total character ceiling, dropping oldest items first.
+        remaining_char_budget = max(0, max_context_chars - len(cleaned_latest_user_message))
+        retained_newest_first: list[LLMMessage] = []
+        accumulated_chars = 0
+
+        for candidate_message in reversed(cleaned_history):
+            if len(retained_newest_first) >= max_history_messages:
+                break
+            candidate_length = len(candidate_message.content)
+            if accumulated_chars + candidate_length > remaining_char_budget:
+                # Stop adding older context once the total character cap would be exceeded.
+                break
+            retained_newest_first.append(candidate_message)
+            accumulated_chars += candidate_length
+
+        # Step 4: Restore strict chronological order (oldest retained -> newest retained).
+        retained_newest_first.reverse()
+        return retained_newest_first
 
     def get_health_status(self) -> HealthResponse:
         """Report server status and whether a live LLM provider is ready."""
@@ -77,22 +143,33 @@ class ChatService:
             model=active_model,
         )
 
-    async def generate_chat_response(self, user_message: str) -> ChatResponse:
-        """Generate a validated ChatResponse via the configured LLM provider."""
+    async def generate_chat_response(
+        self,
+        user_message: str,
+        conversation_history: Sequence[ConversationHistoryMessage] = (),
+    ) -> ChatResponse:
+        """Generate a validated ChatResponse using bounded multi-turn context."""
         provider = self._get_or_create_provider()
+
+        prepared_history = self.prepare_context_history(
+            user_message=user_message,
+            raw_history=conversation_history,
+        )
 
         generation_result = await provider.generate_response(
             user_message=user_message,
             system_prompt=FINANCIAL_COPILOT_SYSTEM_PROMPT,
+            conversation_history=prepared_history,
         )
 
-        # Log concise, non-sensitive telemetry (never log API keys or internal reasoning).
+        # Log concise, non-sensitive telemetry including context message count and token growth.
         logger.info(
             "Chat completion succeeded | provider=%s model=%s is_mock=%s "
-            "latency=%.3fs tokens=%d/%d/%d finish_reason=%s truncated=%s",
+            "context_messages=%d latency=%.3fs tokens=%d/%d/%d finish_reason=%s truncated=%s",
             generation_result.provider,
             generation_result.model_id,
             generation_result.is_mock,
+            len(prepared_history),
             generation_result.latency_seconds,
             generation_result.token_usage.input_tokens,
             generation_result.token_usage.completion_tokens,
@@ -121,6 +198,7 @@ class ChatService:
                 completion_tokens=generation_result.token_usage.completion_tokens,
                 total_tokens=generation_result.token_usage.total_tokens,
             ),
+            context_messages_used=len(prepared_history),
         )
 
     async def close(self) -> None:

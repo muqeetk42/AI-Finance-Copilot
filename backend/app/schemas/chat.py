@@ -1,14 +1,20 @@
-"""Pydantic data models defining the Finance Copilot OpenAPI contract (Phase 2.3).
+"""Pydantic data models defining the Finance Copilot OpenAPI contract (Phase 2.4).
 
-Preserves all Phase 1 request and response fields while adding backward-compatible
-metadata fields for live AI model identification, truncation awareness, latency,
-and token usage reporting.
+Extends `ChatRequest` backward-compatibly with optional `history` containing only
+`user` and `assistant` roles, enforcing strict individual message, array length,
+and total request size limits at the API boundary.
 """
 
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+# API boundary limits protecting the server from oversized or abusive payloads.
+MAX_USER_MESSAGE_CHARS: int = 2000
+MAX_ASSISTANT_HISTORY_MESSAGE_CHARS: int = 6000
+MAX_HISTORY_ITEMS_ACCEPTED: int = 20
+MAX_TOTAL_REQUEST_CHARS: int = 20000
 
 
 class HealthResponse(BaseModel):
@@ -40,15 +46,61 @@ class HealthResponse(BaseModel):
     )
 
 
+class ConversationHistoryMessage(BaseModel):
+    """Single validated prior conversation message supplied by the frontend.
+
+    Strictly accepts only `user` and `assistant` roles — client-supplied `system`,
+    `developer`, and `tool` roles are rejected with HTTP 422 so clients can never
+    override the backend-controlled financial system prompt.
+    """
+
+    role: Literal["user", "assistant"] = Field(
+        ...,
+        description="Speaker role in prior conversation history ('user' or 'assistant' only).",
+    )
+    content: str = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_ASSISTANT_HISTORY_MESSAGE_CHARS,
+        description="Non-empty message text from a prior completed turn.",
+    )
+
+    @field_validator("content")
+    @classmethod
+    def validate_non_blank_history_content(cls, raw_content: str) -> str:
+        """Strip outer whitespace and reject blank history messages."""
+        cleaned_content = raw_content.strip()
+        if not cleaned_content:
+            raise ValueError("History message content cannot be empty or whitespace.")
+        return cleaned_content
+
+    @model_validator(mode="after")
+    def enforce_role_specific_length(self) -> "ConversationHistoryMessage":
+        """Apply the same 2,000-character ceiling to prior user messages as `ChatRequest.message`."""
+        if self.role == "user" and len(self.content) > MAX_USER_MESSAGE_CHARS:
+            raise ValueError(
+                f"User messages in history cannot exceed {MAX_USER_MESSAGE_CHARS} characters."
+            )
+        return self
+
+
 class ChatRequest(BaseModel):
-    """Validated user prompt sent from the frontend to `POST /chat`."""
+    """Validated user prompt and optional prior conversation history sent to `POST /chat`."""
 
     message: str = Field(
         ...,
         min_length=1,
-        max_length=2000,
-        description="The user's financial question or message (1 to 2,000 characters).",
-        examples=["How does an emergency fund work?"],
+        max_length=MAX_USER_MESSAGE_CHARS,
+        description="The latest user financial question (1 to 2,000 characters).",
+        examples=["Based on those expenses, what would a six-month emergency fund target be?"],
+    )
+    history: list[ConversationHistoryMessage] = Field(
+        default_factory=list,
+        max_length=MAX_HISTORY_ITEMS_ACCEPTED,
+        description=(
+            "Optional chronological list of prior completed `user` and `assistant` messages "
+            "(maximum 20 items accepted at API boundary; trimmed to configured context window)."
+        ),
     )
 
     @field_validator("message")
@@ -59,6 +111,19 @@ class ChatRequest(BaseModel):
         if not cleaned_message:
             raise ValueError("Message cannot be empty or contain only whitespace.")
         return cleaned_message
+
+    @model_validator(mode="after")
+    def validate_total_request_size(self) -> "ChatRequest":
+        """Reject requests whose combined message and history length exceeds the safety cap."""
+        total_character_count = len(self.message) + sum(
+            len(history_item.content) for history_item in self.history
+        )
+        if total_character_count > MAX_TOTAL_REQUEST_CHARS:
+            raise ValueError(
+                f"Total conversation payload ({total_character_count} characters) exceeds "
+                f"the maximum allowed limit of {MAX_TOTAL_REQUEST_CHARS} characters."
+            )
+        return self
 
 
 class TokenUsageResponse(BaseModel):
@@ -128,6 +193,11 @@ class ChatResponse(BaseModel):
     usage: TokenUsageResponse | None = Field(
         default=None,
         description="Token consumption breakdown for this completion.",
+    )
+    context_messages_used: int = Field(
+        default=0,
+        ge=0,
+        description="Number of prior conversation messages retained within the context window.",
     )
 
 

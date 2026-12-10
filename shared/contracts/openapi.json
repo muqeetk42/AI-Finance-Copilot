@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 2.3 backend API for Finance Copilot. Connects validated user prompts to a swappable open-weight LLM provider abstraction (Groq or offline mock) with educational financial safety guardrails.",
-    "version": "0.2.3"
+    "description": "Phase 2.4 backend API for Finance Copilot. Supports stateless multi-turn conversation context over a swappable open-weight LLM provider abstraction (Groq or offline mock) with educational financial safety guardrails.",
+    "version": "0.2.4"
   },
   "paths": {
     "/health": {
@@ -33,8 +33,8 @@
         "tags": [
           "Chat"
         ],
-        "summary": "Send a financial education question to Finance Copilot",
-        "description": "Accept a validated user message and return an AI or mock response via ChatService.",
+        "summary": "Send a financial education question (with optional conversation history)",
+        "description": "Accept a validated user message plus optional history and return a response via ChatService.",
         "operationId": "post_chat_message_chat_post",
         "requestBody": {
           "content": {
@@ -130,10 +130,19 @@
             "maxLength": 2000,
             "minLength": 1,
             "title": "Message",
-            "description": "The user's financial question or message (1 to 2,000 characters).",
+            "description": "The latest user financial question (1 to 2,000 characters).",
             "examples": [
-              "How does an emergency fund work?"
+              "Based on those expenses, what would a six-month emergency fund target be?"
             ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationHistoryMessage"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "History",
+            "description": "Optional chronological list of prior completed `user` and `assistant` messages (maximum 20 items accepted at API boundary; trimmed to configured context window)."
           }
         },
         "type": "object",
@@ -141,7 +150,7 @@
           "message"
         ],
         "title": "ChatRequest",
-        "description": "Validated user prompt sent from the frontend to `POST /chat`."
+        "description": "Validated user prompt and optional prior conversation history sent to `POST /chat`."
       },
       "ChatResponse": {
         "properties": {
@@ -238,6 +247,13 @@
               }
             ],
             "description": "Token consumption breakdown for this completion."
+          },
+          "context_messages_used": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Context Messages Used",
+            "description": "Number of prior conversation messages retained within the context window.",
+            "default": 0
           }
         },
         "type": "object",
@@ -248,6 +264,33 @@
         ],
         "title": "ChatResponse",
         "description": "Structured response payload returned by `POST /chat`."
+      },
+      "ConversationHistoryMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "description": "Speaker role in prior conversation history ('user' or 'assistant' only)."
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Content",
+            "description": "Non-empty message text from a prior completed turn."
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ConversationHistoryMessage",
+        "description": "Single validated prior conversation message supplied by the frontend.\n\nStrictly accepts only `user` and `assistant` roles \u2014 client-supplied `system`,\n`developer`, and `tool` roles are rejected with HTTP 422 so clients can never\noverride the backend-controlled financial system prompt."
       },
       "ErrorResponse": {
         "properties": {
