@@ -332,15 +332,32 @@ class LoanEMIResult(FinanceBaseModel):
     """Deterministic output of the loan EMI calculator.
 
     Distinguishes theoretical unrounded repayment totals (`total_repayment`,
-    `total_interest`) from the sum of equal cent-rounded monthly installments
-    (`rounded_installment_total_repayment`, `rounded_installment_total_interest`).
+    `total_interest`) from illustrative rounded-payment totals
+    (`rounded_installment_total_repayment`, `rounded_installment_total_interest`,
+    computed simply as rounded `monthly_payment * duration_months` and NOT an
+    actual lender amortization schedule).
     """
 
-    monthly_payment: Decimal
-    total_repayment: Decimal
-    total_interest: Decimal
-    rounded_installment_total_repayment: Decimal
-    rounded_installment_total_interest: Decimal
+    monthly_payment: Decimal = Field(
+        ...,
+        description="Fixed monthly installment rounded to 2 decimal places (ROUND_HALF_UP).",
+    )
+    total_repayment: Decimal = Field(
+        ...,
+        description="Theoretical unrounded total repayment (exact monthly payment * duration_months), rounded at output.",
+    )
+    total_interest: Decimal = Field(
+        ...,
+        description="Theoretical unrounded total interest (total_repayment - loan_principal), rounded at output.",
+    )
+    rounded_installment_total_repayment: Decimal = Field(
+        ...,
+        description="Illustrative rounded-payment total (rounded monthly_payment * duration_months); not an actual lender amortization schedule.",
+    )
+    rounded_installment_total_interest: Decimal = Field(
+        ...,
+        description="Illustrative rounded-payment interest (illustrative rounded total - principal, 0.00 for 0% loans); not an actual lender amortization schedule.",
+    )
     loan_principal: Decimal
     duration_months: int
     nominal_annual_rate_percent: Decimal
@@ -439,13 +456,39 @@ class SavingsGoalInput(FinanceBaseModel):
 
 
 class SavingsGoalResult(FinanceBaseModel):
-    """Deterministic output of the savings goal calculator."""
+    """Deterministic output of the savings goal calculator.
 
-    required_monthly_contribution: Decimal
-    projected_total_contributions: Decimal
-    projected_new_contributions: Decimal
-    estimated_investment_growth: Decimal
-    projected_ending_balance: Decimal
+    Distinguishes the theoretical half-up rounded contribution
+    (`theoretical_monthly_contribution`) from the actionable minimum contribution
+    rounded upward (`required_monthly_contribution`) so following the displayed
+    monthly deposit never causes the projected balance to fall short of `target_amount`.
+    All projected totals are computed consistently from `required_monthly_contribution`.
+    """
+
+    required_monthly_contribution: Decimal = Field(
+        ...,
+        description="Actionable minimum monthly contribution (rounded upward to 0.01 when needed so the target is not missed).",
+    )
+    theoretical_monthly_contribution: Decimal = Field(
+        ...,
+        description="Theoretical unrounded monthly contribution rounded to 2 decimal places via ROUND_HALF_UP.",
+    )
+    projected_total_contributions: Decimal = Field(
+        ...,
+        description="Existing savings plus projected_new_contributions based on required_monthly_contribution.",
+    )
+    projected_new_contributions: Decimal = Field(
+        ...,
+        description="Total new monthly deposits (required_monthly_contribution * duration_months).",
+    )
+    estimated_investment_growth: Decimal = Field(
+        ...,
+        description="Projected ending balance minus projected_total_contributions (not guaranteed).",
+    )
+    projected_ending_balance: Decimal = Field(
+        ...,
+        description="Projected ending balance achieved by contributing required_monthly_contribution each month.",
+    )
     is_already_achieved: bool
     target_amount: Decimal
     existing_savings: Decimal

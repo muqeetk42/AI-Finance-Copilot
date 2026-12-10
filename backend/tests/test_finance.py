@@ -439,7 +439,7 @@ def test_savings_goal_reference_12000_in_12_months_zero_interest() -> None:
 
 
 def test_savings_goal_positive_return_inverse_consistency_both_timings() -> None:
-    """Bidirectional proof: feeding required PMT back into recurring_investment hits target."""
+    """Bidirectional proof: feeding actionable PMT back into recurring_investment matches projected balance to the cent."""
     for timing in (ContributionTiming.END_OF_MONTH, ContributionTiming.BEGINNING_OF_MONTH):
         goal_result = calculate_savings_goal(
             SavingsGoalInput(
@@ -451,10 +451,12 @@ def test_savings_goal_positive_return_inverse_consistency_both_timings() -> None
             )
         )
         assert goal_result.is_already_achieved is False
-        assert goal_result.projected_ending_balance == Decimal("25000.00")
+        # Actionable deposit rounded upward ensures the goal never falls short.
+        assert goal_result.projected_ending_balance >= Decimal("25000.00")
+        assert goal_result.required_monthly_contribution >= goal_result.theoretical_monthly_contribution
         assert goal_result.estimated_investment_growth > Decimal("0.00")
 
-        # Forward-verify using the independent SIP calculator with the rounded monthly PMT.
+        # Forward-verify using the independent SIP calculator: exact cent-for-cent match!
         forward_check = calculate_recurring_investment(
             RecurringInvestmentInput(
                 initial_investment="5000",
@@ -464,8 +466,9 @@ def test_savings_goal_positive_return_inverse_consistency_both_timings() -> None
                 contribution_timing=timing,
             )
         )
-        # Cent rounding on monthly PMT shifts 48-month FV by at most ~0.30.
-        assert abs(forward_check.future_value - Decimal("25000.00")) <= Decimal("0.35")
+        assert forward_check.future_value == goal_result.projected_ending_balance
+        assert forward_check.total_contributed_capital == goal_result.projected_total_contributions
+        assert forward_check.estimated_investment_growth == goal_result.estimated_investment_growth
 
     # Verify beginning-of-month requires strictly smaller monthly deposit than end-of-month.
     end_res = calculate_savings_goal(
@@ -487,6 +490,57 @@ def test_savings_goal_positive_return_inverse_consistency_both_timings() -> None
         )
     )
     assert begin_res.required_monthly_contribution < end_res.required_monthly_contribution
+
+
+def test_savings_goal_actionable_upward_rounding_prevents_shortfall() -> None:
+    """Verify upward rounding distinguishes theoretical vs actionable deposits and prevents shortfalls."""
+    # Case 1 (0% return): 10,000 / 12 = 833.3333... -> theoretical 833.33 (falls short: 9,999.96),
+    # actionable 833.34 -> projected balance 10,000.08 >= 10,000.00.
+    zero_rate_goal = calculate_savings_goal(
+        SavingsGoalInput(
+            target_amount="10000",
+            existing_savings="0",
+            duration_months=12,
+            nominal_annual_return_rate_percent="0",
+        )
+    )
+    assert zero_rate_goal.theoretical_monthly_contribution == Decimal("833.33")
+    assert zero_rate_goal.required_monthly_contribution == Decimal("833.34")
+    assert zero_rate_goal.projected_new_contributions == Decimal("10000.08")
+    assert zero_rate_goal.projected_ending_balance == Decimal("10000.08")
+    assert zero_rate_goal.projected_ending_balance >= Decimal("10000.00")
+
+    # Case 2 (6% return): 25,000 with 5,000 existing over 48 months -> theoretical 344.70
+    # (would end at 24,999.97, short by 0.03); actionable 344.71 -> ends at 25,000.51.
+    positive_rate_goal = calculate_savings_goal(
+        SavingsGoalInput(
+            target_amount="25000",
+            existing_savings="5000",
+            duration_months=48,
+            nominal_annual_return_rate_percent="6",
+            contribution_timing=ContributionTiming.END_OF_MONTH,
+        )
+    )
+    assert positive_rate_goal.theoretical_monthly_contribution == Decimal("344.70")
+    assert positive_rate_goal.required_monthly_contribution == Decimal("344.71")
+    assert positive_rate_goal.projected_ending_balance == Decimal("25000.51")
+    assert positive_rate_goal.projected_ending_balance >= Decimal("25000.00")
+
+
+def test_compound_interest_fractional_non_integer_compounding_period() -> None:
+    """Verify fractional compounding period (m*t = 1.5) uses exact exponential formula (1+r)^1.5."""
+    # 1000 * (1.04)^1.5 = 1000 * 1.0605960588... = 1060.60
+    result = calculate_compound_interest(
+        CompoundInterestInput(
+            principal="1000",
+            nominal_annual_rate_percent="4",
+            duration_years="1.5",
+            compounding_frequency=CompoundingFrequency.ANNUALLY,
+        )
+    )
+    assert result.future_value == Decimal("1060.60")
+    assert result.total_interest_earned == Decimal("60.60")
+    assert any("fractional compounding periods" in note for note in result.assumptions)
 
 
 def test_savings_goal_already_achieved_directly_and_via_compounding() -> None:

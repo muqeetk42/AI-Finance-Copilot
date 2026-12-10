@@ -10,21 +10,22 @@ An experimental AI-powered financial education assistant built with a modular, r
 - Taxation concepts
 - General financial planning
 
-> **Experimental Financial Safety Disclaimer:** Finance Copilot is an experimental financial education assistant. Responses are strictly for general educational purposes, do not constitute personalized financial, investment, tax, or legal advice, and chat-generated numerical estimates are **not yet wired to the deterministic calculator engine**. Always confirm critical financial figures with a dedicated calculator, official government/tax guidance, or a licensed professional.
+> **Experimental Financial Safety Disclaimer:** Finance Copilot is an experimental financial education assistant. Responses are strictly for general educational purposes, do not constitute personalized financial, investment, tax, or legal advice, and chat responses are **not yet wired to the deterministic tool layer**. Always confirm critical financial figures with a dedicated calculator, official government/tax guidance, or a licensed professional.
 
 ---
 
-## Current Status: Phase 3.1 — Deterministic Financial Calculation Engine (Standalone)
+## Current Status: Phase 3.2 — Financial Tools Registry & Execution Layer
 
-- **Deterministic Financial Calculation Engine (`backend/app/finance/`)** — Standalone, currency-agnostic Python `Decimal` (50-digit internal precision, `ROUND_HALF_UP` to 2 decimal places) calculation library with strict Pydantic validation (rejecting binary `float`, `bool`, non-finite values, and out-of-range inputs) across five calculators:
-  1. **Compound Interest** (`compound_interest.py`)
-  2. **Recurring Investment / SIP** (`recurring_investment.py`)
-  3. **Loan EMI** (`loan.py`)
-  4. **Emergency Fund** (`emergency_fund.py`)
-  5. **Savings Goal** (`savings_goal.py`)
-  See [docs/financial_calculators.md](./docs/financial_calculators.md) for complete mathematical formulas, supported bounds, assumptions, and rounding conventions. *(Not connected to the LLM or `/chat` endpoint yet; operates 100% independently.)*
+- **Provider-Independent Financial Tools Layer (`backend/app/tools/`)** — Lightweight, framework-free tool registry (`registry.py`), flat LLM-compatible JSON schema exporter (eliminating `$ref`/`$defs`/`anyOf`/`ge`/`le` constructs and representing `Decimal` arguments as exact decimal strings), Decimal-safe argument parser and dispatcher (`dispatcher.py`, using `json.loads(..., parse_float=Decimal)` and rejecting `NaN`, `Infinity`, duplicate JSON keys, oversized payloads, and unknown tools), and explicit registration of all five calculators (`financial_tools.py`). Returns structured `ToolExecutionResult` envelopes tagged `source="deterministic_calculator"`. *(Not yet connected to the LLM or `/chat` endpoint.)*
+- **Deterministic Financial Calculation Engine (`backend/app/finance/`)** — Standalone, currency-agnostic Python `Decimal` (50-digit internal precision, `ROUND_HALF_UP` to 2 decimal places, upward-rounded actionable savings goal deposits to prevent shortfalls) calculation library across:
+  1. `calculate_compound_interest`
+  2. `calculate_recurring_investment`
+  3. `calculate_loan_emi`
+  4. `calculate_emergency_fund`
+  5. `calculate_savings_goal`
+  See [docs/financial_calculators.md](./docs/financial_calculators.md) for complete formulas, transport/precision policy, supported bounds, assumptions, and limitations.
 - **Stateless Multi-Turn Chat Pipeline (`frontend/` + `backend/`)** — Local React state (`useState`, zero `localStorage`, zero database), bounded chronological context window (`5` turns / `8,000` chars), **New Chat** reset with `AbortController` + session guard, swappable async LLM abstraction (`backend/app/llm/` supporting `LLM_PROVIDER=groq` and `LLM_PROVIDER=mock`), and OpenAPI contract ([shared/contracts/openapi.json](./shared/contracts/openapi.json)).
-- **Deferred for Future Phases** — Tool calling (`backend/app/tools/`) connecting the LLM to `backend/app/finance/`, RAG & trusted sources (`backend/app/knowledge/`), persistent memory, authentication, databases, and dashboards remain intentionally unimplemented.
+- **Deferred for Future Phases** — Live LLM tool calling connecting `backend/app/tools/` to `ChatService`, RAG & trusted sources (`backend/app/knowledge/`), persistent memory, authentication, databases, and dashboards remain intentionally unimplemented.
 
 ---
 
@@ -62,7 +63,7 @@ Copy-Item .env.example .env
 #   - For offline mock mode:   set LLM_PROVIDER=mock
 #   - Optional context caps:   LLM_MAX_HISTORY_TURNS=5, LLM_MAX_CONTEXT_CHARS=8000
 
-# 5. Run all offline backend tests (finance engine + API + LLM abstraction; zero live API calls)
+# 5. Run all offline backend tests (tools + finance engine + API + LLM; zero live API calls)
 pytest -v
 
 # 6. Start the FastAPI server on http://127.0.0.1:8000
@@ -104,7 +105,7 @@ Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.
 
 ## Standalone Tools, Benchmarks & Documentation
 
-- **Financial calculators reference:** [docs/financial_calculators.md](./docs/financial_calculators.md)
+- **Financial calculators & tool layer reference:** [docs/financial_calculators.md](./docs/financial_calculators.md)
 - **Groq connection check:** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_groq_connection.py`
 - **Pilot benchmark (dry run):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_benchmark.py --pilot --dry-run`
 - **Pilot benchmark (live 5 questions):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_benchmark.py --pilot --limit 5`

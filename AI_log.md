@@ -18,6 +18,25 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-10 — Phase 3.2: Financial Tools Registry & Execution Layer Completed
+
+- **Area:** Tools | Finance Math | Backend | Safety | Architecture
+- **Decision / Change:**
+  - Completed pre-integration audit and applied targeted finance engine refinements: updated `savings_goal.py` and `models.py` to distinguish `theoretical_monthly_contribution` (`ROUND_HALF_UP`) from actionable `required_monthly_contribution` (rounded upward via `ROUND_CEILING` when needed so targets never fall short, with all projected balances computed consistently from the actionable deposit); labeled `LoanEMIResult` rounded totals clearly as illustrative rounded-payment totals rather than lender amortization schedules; documented fractional compounding-period assumptions and uniform 2-decimal monetary precision limitations.
+  - Built the lightweight, provider-independent tool layer in `backend/app/tools/` (`__init__.py`, `models.py`, `registry.py`, `dispatcher.py`, `financial_tools.py`) registering all five calculators explicitly (`calculate_compound_interest`, `calculate_recurring_investment`, `calculate_loan_emi`, `calculate_emergency_fund`, `calculate_savings_goal`).
+  - Implemented flat, LLM-compatible JSON Schema export directly from Pydantic models (eliminating `$ref`, `$defs`, nested `anyOf`, and invalid `ge`/`le` constructs, inlining Enums, setting `additionalProperties: false`, representing `Decimal` inputs as exact decimal strings, and verifying cleanliness with `find_unsupported_schema_constructs()`).
+  - Implemented `ToolDispatcher` with strict allowlist authorization, `json.loads(..., parse_float=Decimal)` raw JSON parsing rejecting `NaN`/`Infinity`, duplicate JSON keys, malformed JSON, and >16 KB payloads, exact Decimal-string serialization (zero binary `float`s), provenance tagging (`source="deterministic_calculator"`), and sanitized error details.
+  - Added `9` comprehensive offline tests in `backend/tests/test_tools.py` plus `2` new finance regression tests (`53/53` backend `pytest` tests passing, `4/4` frontend unit tests passing, `tsc --noEmit` passing, zero live Groq API requests).
+- **Rationale:**
+  - Keeping the tool registry and dispatcher completely decoupled from Groq SDK and FastAPI allows future LLM tool-calling integration in Phase 3.3 while preserving swappable providers, auditability, and zero dynamic code execution.
+- **Safety / Reliability Impact:**
+  - Pre-integration audit eliminated real rounding shortfalls in `calculate_savings_goal` (`10,000/12` @ `0%`: `833.33 -> 9,999.96` fixed to actionable `833.34 -> 10,000.08`; `25,000/48` @ `6%`: `344.70 -> 24,999.97` fixed to actionable `344.71 -> 25,000.51`).
+  - AST tests guarantee zero `eval`/`exec`/`importlib` calls and zero `groq`/`fastapi`/`app.llm` imports inside `backend/app/tools/`.
+- **Next Steps:**
+  - Await instructions for Phase 3.3 (connecting the validated tool registry and dispatcher to GPT-OSS 120B structured tool calling inside `ChatService`).
+
+---
+
 ## 2026-12-10 — Phase 3.1: Standalone Deterministic Financial Calculation Engine Completed
 
 - **Area:** Finance Math | Backend | Safety | Architecture

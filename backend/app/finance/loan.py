@@ -92,9 +92,10 @@ def calculate_loan_emi(params: LoanEMIInput) -> LoanEMIResult:
         f"Fixed nominal annual interest rate of {params.nominal_annual_rate_percent}% compounded "
         f"monthly (effective annual rate: {effective_annual_rate_percent}%) with equal end-of-month payments.",
         "`total_repayment` and `total_interest` reflect theoretical unrounded payment totals; "
-        "`rounded_installment_total_repayment` reflects paying the cent-rounded `monthly_payment` "
-        f"across all {params.duration_months} installments (lenders typically adjust the final payment by cents).",
-        "Excludes origination fees, lender insurance, prepayment penalties, and taxes.",
+        "`rounded_installment_total_repayment` and `rounded_installment_total_interest` are "
+        f"illustrative rounded-payment totals (rounded `monthly_payment` x {params.duration_months}) "
+        "and do NOT represent an actual lender amortization schedule (lenders typically adjust the final payment by cents).",
+        "Uniform 2-decimal monetary precision (0.01) is assumed; excludes origination fees, lender insurance, prepayment penalties, and taxes.",
     ]
 
     return LoanEMIResult(

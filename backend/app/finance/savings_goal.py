@@ -13,39 +13,43 @@ Mathematical Formula:
             FV_existing = P0 * (1 + r_m)^n
 
     Step 2 — Check if goal is already achieved (FV_existing >= T):
-        required_monthly_contribution = 0.00
-        projected_new_contributions = 0.00
-        projected_total_contributions = P0
-        projected_ending_balance = FV_existing
-        estimated_investment_growth = FV_existing - P0
+        theoretical_monthly_contribution = 0.00
+        required_monthly_contribution    = 0.00
+        projected_new_contributions      = 0.00
+        projected_total_contributions    = P0
+        projected_ending_balance         = FV_existing
+        estimated_investment_growth      = FV_existing - P0
 
     Step 3 — Otherwise, let Remaining_FV = T - FV_existing > 0:
         If r_m == 0:
             PMT_exact = Remaining_FV / n
+            A = n
         Else:
             G = (1 + r_m)^n
             A = ((G - 1) / r_m)                        if end_of_month
             A = ((G - 1) / r_m) * (1 + r_m)            if beginning_of_month
             PMT_exact = Remaining_FV / A
 
-        projected_new_contributions = PMT_exact * n
-        projected_total_contributions = P0 + projected_new_contributions
-        projected_ending_balance = T
-        estimated_investment_growth = T - projected_total_contributions
+        - `theoretical_monthly_contribution` = ROUND_HALF_UP(PMT_exact, 0.01)
+        - `required_monthly_contribution`    = actionable minimum 2-decimal deposit
+          (rounded upward via ROUND_CEILING when rounding down would leave
+          FV_existing + PMT * A < T, guaranteeing the goal never falls short).
+        - All projected balances, total contributions, and growth figures are
+          computed directly from `required_monthly_contribution` so displayed
+          outputs remain 100% mutually consistent.
 
 Assumptions & Limitations:
     - Uses monthly compounding at nominal_annual_return_rate / 12 (0% by default).
-    - `projected_total_contributions` includes existing savings plus new monthly deposits.
-    - Contribution totals and growth are computed from exact unrounded `PMT_exact` before
-      final 2-decimal rounding; paying the cent-rounded `required_monthly_contribution`
-      may shift the actual ending balance by a few cents.
-    - Excludes taxes, account fees, inflation, and return volatility.
+    - Uniform 2-decimal monetary precision (0.01) is assumed across currencies.
+    - Excludes taxes, fees, inflation, and investment return volatility; projected
+      investment growth is illustrative and never guaranteed.
 """
 
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 
 from app.finance.models import (
     INTERNAL_DECIMAL_PRECISION,
+    MONETARY_QUANTUM,
     ContributionTiming,
     SavingsGoalInput,
     SavingsGoalResult,
@@ -57,7 +61,7 @@ MONTHS_PER_YEAR: int = 12
 
 
 def calculate_savings_goal(params: SavingsGoalInput) -> SavingsGoalResult:
-    """Compute required monthly savings, total contributions, growth, and ending balance."""
+    """Compute actionable & theoretical monthly savings and consistent projected totals."""
     with localcontext() as decimal_context:
         decimal_context.prec = INTERNAL_DECIMAL_PRECISION
 
@@ -75,23 +79,19 @@ def calculate_savings_goal(params: SavingsGoalInput) -> SavingsGoalResult:
         remaining_future_gap = params.target_amount - existing_fv_exact
 
         if remaining_future_gap <= 0:
-            # Goal is already met either immediately or via projected compounding of existing savings.
+            # Goal is already met immediately or through projected compounding of existing savings.
             is_already_achieved = True
-            required_monthly_exact = Decimal("0")
+            theoretical_monthly = Decimal("0.00")
+            actionable_monthly = Decimal("0.00")
             projected_new_contributions_exact = Decimal("0")
             projected_total_contributions_exact = params.existing_savings
             projected_ending_balance_exact = existing_fv_exact
             estimated_growth_exact = existing_fv_exact - params.existing_savings
         else:
             is_already_achieved = False
+
             if monthly_rate == 0:
-                required_monthly_exact = remaining_future_gap / months_decimal
-                projected_new_contributions_exact = remaining_future_gap
-                projected_total_contributions_exact = (
-                    params.existing_savings + projected_new_contributions_exact
-                )
-                projected_ending_balance_exact = params.target_amount
-                estimated_growth_exact = Decimal("0")
+                annuity_factor = months_decimal
             else:
                 ordinary_annuity_factor = (growth_factor - Decimal("1")) / monthly_rate
                 if params.contribution_timing == ContributionTiming.BEGINNING_OF_MONTH:
@@ -99,19 +99,38 @@ def calculate_savings_goal(params: SavingsGoalInput) -> SavingsGoalResult:
                 else:
                     annuity_factor = ordinary_annuity_factor
 
-                required_monthly_exact = remaining_future_gap / annuity_factor
-                projected_new_contributions_exact = (
-                    required_monthly_exact * months_decimal
-                )
-                projected_total_contributions_exact = (
-                    params.existing_savings + projected_new_contributions_exact
-                )
-                projected_ending_balance_exact = (
-                    existing_fv_exact + (required_monthly_exact * annuity_factor)
-                )
-                estimated_growth_exact = (
-                    projected_ending_balance_exact - projected_total_contributions_exact
-                )
+            # Solve exact unrounded periodic contribution.
+            required_monthly_exact = remaining_future_gap / annuity_factor
+            theoretical_monthly = quantize_money(required_monthly_exact)
+
+            # Determine the actionable minimum 2-decimal deposit so the user never falls short:
+            # Check floor first (to preserve exact cent solutions like 1000.00 even if 50th-digit
+            # division leaves tiny 1e-48 dust); otherwise round upward to the next cent.
+            pmt_floor = required_monthly_exact.quantize(
+                MONETARY_QUANTUM, rounding=ROUND_FLOOR
+            )
+            pmt_ceil = required_monthly_exact.quantize(
+                MONETARY_QUANTUM, rounding=ROUND_CEILING
+            )
+
+            ending_balance_at_floor = existing_fv_exact + (pmt_floor * annuity_factor)
+            if quantize_money(ending_balance_at_floor) >= quantize_money(params.target_amount) and ending_balance_at_floor >= params.target_amount:
+                actionable_monthly = Decimal("0.00") if pmt_floor == 0 else pmt_floor
+            else:
+                actionable_monthly = Decimal("0.00") if pmt_ceil == 0 else pmt_ceil
+
+            # Compute all projected balances directly from `actionable_monthly` so the
+            # displayed contribution, total deposits, growth, and ending balance stay consistent.
+            projected_new_contributions_exact = actionable_monthly * months_decimal
+            projected_total_contributions_exact = (
+                params.existing_savings + projected_new_contributions_exact
+            )
+            projected_ending_balance_exact = existing_fv_exact + (
+                actionable_monthly * annuity_factor
+            )
+            estimated_growth_exact = (
+                projected_ending_balance_exact - projected_total_contributions_exact
+            )
 
     effective_annual_rate_percent = compute_effective_annual_rate_percent(
         nominal_annual_rate_percent=params.nominal_annual_return_rate_percent,
@@ -128,14 +147,16 @@ def calculate_savings_goal(params: SavingsGoalInput) -> SavingsGoalResult:
         f"Uses monthly compounding at nominal annual return rate {params.nominal_annual_return_rate_percent}% "
         f"(effective annual rate: {effective_annual_rate_percent}%).",
         f"Monthly contributions occur at the {timing_label}.",
-        "`projected_total_contributions` equals `existing_savings` plus `projected_new_contributions`.",
-        "Projections use unrounded monthly contribution precision before final 2-decimal rounding; "
-        "actual ending balances using cent-rounded deposits may vary by a few cents.",
-        "Excludes taxes, fees, inflation, and investment return volatility.",
+        "`required_monthly_contribution` is the actionable minimum deposit rounded upward to 0.01 when needed "
+        "so the target is not missed; `theoretical_monthly_contribution` shows the half-up rounded exact figure.",
+        "Projected ending balance, total contributions, and estimated growth are calculated directly from "
+        "`required_monthly_contribution` for full internal consistency.",
+        "Uniform 2-decimal monetary precision (0.01) is assumed; excludes taxes, fees, inflation, and return volatility (returns are illustrative and not guaranteed).",
     ]
 
     return SavingsGoalResult(
-        required_monthly_contribution=quantize_money(required_monthly_exact),
+        required_monthly_contribution=actionable_monthly,
+        theoretical_monthly_contribution=theoretical_monthly,
         projected_total_contributions=quantize_money(projected_total_contributions_exact),
         projected_new_contributions=quantize_money(projected_new_contributions_exact),
         estimated_investment_growth=quantize_money(estimated_growth_exact),

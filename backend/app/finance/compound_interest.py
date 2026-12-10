@@ -72,7 +72,9 @@ def calculate_compound_interest(
         f"Nominal annual rate of {params.nominal_annual_rate_percent}% compounded "
         f"{params.compounding_frequency.value} ({periods_per_year} period(s)/year; "
         f"effective annual rate: {effective_annual_rate_percent}%).",
-        "No additional contributions, withdrawals, account fees, taxes, or inflation are modeled.",
+        "When duration_years produces fractional compounding periods (m * t is non-integer), "
+        "fractional exponential compounding (1 + r/m)^(m*t) is used rather than linear simple-interest stub interpolation.",
+        "Uniform 2-decimal monetary precision (0.01) is assumed; no additional contributions, withdrawals, account fees, taxes, or inflation are modeled.",
         "Daily compounding uses a 365-day year convention without leap-year adjustments.",
     ]
 
