@@ -1,11 +1,24 @@
-"""Common LLM provider contract, response models, and typed error hierarchy.
+"""Common LLM provider contract, message/response models, and typed error hierarchy.
 
 Isolating all provider interfaces and errors inside `backend/app/llm/` keeps
 FastAPI routes and orchestration services independent of any single vendor SDK.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
+
+# Only `user` and `assistant` turns are allowed inside conversation history.
+ConversationRole = Literal["user", "assistant"]
+
+
+@dataclass(frozen=True)
+class LLMMessage:
+    """Single validated prior conversation message passed to an LLM provider."""
+
+    role: ConversationRole
+    content: str
 
 
 @dataclass(frozen=True)
@@ -163,8 +176,9 @@ class BaseLLMProvider(ABC):
         self,
         user_message: str,
         system_prompt: str,
+        conversation_history: Sequence[LLMMessage] = (),
     ) -> LLMGenerationResult:
-        """Generate a single assistant reply for the provided user message."""
+        """Generate an assistant reply using the backend system prompt and prior context."""
 
     async def close(self) -> None:
         """Optional hook to release async HTTP pools cleanly during server shutdown."""

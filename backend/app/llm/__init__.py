@@ -2,10 +2,12 @@
 
 from app.llm.base import (
     BaseLLMProvider,
+    ConversationRole,
     LLMAuthenticationError,
     LLMConfigurationError,
     LLMEmptyResponseError,
     LLMGenerationResult,
+    LLMMessage,
     LLMModelUnavailableError,
     LLMNetworkError,
     LLMProviderError,
@@ -20,11 +22,13 @@ from app.llm.mock_provider import MockLLMProvider
 
 __all__ = [
     "BaseLLMProvider",
+    "ConversationRole",
     "GroqLLMProvider",
     "LLMAuthenticationError",
     "LLMConfigurationError",
     "LLMEmptyResponseError",
     "LLMGenerationResult",
+    "LLMMessage",
     "LLMModelUnavailableError",
     "LLMNetworkError",
     "LLMProviderError",

@@ -1,7 +1,8 @@
 """Application configuration and financial safety constants for Finance Copilot.
 
 Loads environment variables from `backend/.env` reliably regardless of working
-directory, exposes configurable LLM settings, and never logs or prints secrets.
+directory, exposes configurable LLM and multi-turn context limits, and never
+logs or prints secret credentials.
 """
 
 from pathlib import Path
@@ -57,13 +58,13 @@ def _parse_float_env(
 
 
 class ApplicationSettings:
-    """Centralized runtime settings for the FastAPI server and LLM providers."""
+    """Centralized runtime settings for the FastAPI server, LLM providers, and context caps."""
 
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.2.3"
-        self.current_phase: str = "Phase 2.3 - Modular LLM Integration"
+        self.application_version: str = "0.2.4"
+        self.current_phase: str = "Phase 2.4 - Multi-Turn Conversation Context"
 
         # Server environment and local host defaults.
         self.environment_name: str = os.getenv("APP_ENV", "development").strip()
@@ -88,7 +89,7 @@ class ApplicationSettings:
             "GROQ_MODEL", "openai/gpt-oss-120b"
         ).strip()
 
-        # Configurable inference guardrails matching Phase 2.3 defaults.
+        # Configurable inference guardrails retaining Phase 2.3/2.4 free-tier defaults.
         self.llm_reasoning_effort: str = (
             os.getenv("LLM_REASONING_EFFORT", "low").strip().lower() or "low"
         )
@@ -104,6 +105,20 @@ class ApplicationSettings:
         self.llm_max_retries: int = _parse_int_env(
             "LLM_MAX_RETRIES", default_value=0, minimum_value=0
         )
+
+        # Configurable multi-turn context window limits to control free-tier token usage.
+        # 5 previous turns = up to 10 prior messages (user + assistant pairs).
+        self.llm_max_history_turns: int = _parse_int_env(
+            "LLM_MAX_HISTORY_TURNS", default_value=5, minimum_value=0
+        )
+        self.llm_max_context_chars: int = _parse_int_env(
+            "LLM_MAX_CONTEXT_CHARS", default_value=8000, minimum_value=500
+        )
+
+    @property
+    def llm_max_history_messages(self) -> int:
+        """Maximum number of prior user/assistant messages retained (2 per turn)."""
+        return self.llm_max_history_turns * 2
 
     @property
     def has_valid_groq_api_key(self) -> bool:

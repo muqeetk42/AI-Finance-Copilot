@@ -1,11 +1,13 @@
-"""Asynchronous Groq SDK provider adapter for Finance Copilot (Phase 2.3).
+"""Asynchronous Groq SDK provider adapter for Finance Copilot (Phase 2.4).
 
-Uses `groq.AsyncGroq` so upstream inference awaits I/O without blocking FastAPI's
-event loop, enforces zero automatic retries to protect free-tier quotas, hides
-internal reasoning tokens, detects empty/truncated replies explicitly, and maps
-all SDK errors into sanitized `LLMProviderError` subclasses.
+Uses `groq.AsyncGroq` for non-blocking multi-turn chat completions, enforces zero
+automatic retries to protect free-tier quotas, always places the authoritative
+backend system prompt first, rejects any unauthorized role in history as defense
+in depth, hides internal reasoning tokens, and maps SDK errors to sanitized
+`LLMProviderError` subclasses.
 """
 
+from collections.abc import Sequence
 import logging
 import time
 from typing import Any
@@ -17,8 +19,10 @@ from app.core.config import INVALID_API_KEY_PLACEHOLDERS
 from app.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
+    LLMConfigurationError,
     LLMEmptyResponseError,
     LLMGenerationResult,
+    LLMMessage,
     LLMModelUnavailableError,
     LLMNetworkError,
     LLMRateLimitError,
@@ -29,6 +33,9 @@ from app.llm.base import (
 
 # Log only sanitized operational error classes — never API keys or raw headers.
 logger = logging.getLogger("finance_copilot.llm.groq")
+
+# Only these roles may ever appear inside client-derived conversation history.
+ALLOWED_HISTORY_ROLES: frozenset[str] = frozenset({"user", "assistant"})
 
 
 class GroqLLMProvider(BaseLLMProvider):
@@ -93,21 +100,55 @@ class GroqLLMProvider(BaseLLMProvider):
     def is_mock(self) -> bool:
         return False
 
+    def _build_provider_messages(
+        self,
+        *,
+        system_prompt: str,
+        conversation_history: Sequence[LLMMessage],
+        user_message: str,
+    ) -> list[dict[str, str]]:
+        """Assemble chronological Groq chat messages with the backend system prompt first."""
+        # Always anchor the conversation with the authoritative backend system prompt.
+        provider_messages: list[dict[str, str]] = [
+            {"role": "system", "content": system_prompt},
+        ]
+
+        # Append validated chronological history while rejecting non-user/assistant roles.
+        for history_item in conversation_history:
+            if history_item.role not in ALLOWED_HISTORY_ROLES:
+                raise LLMConfigurationError(
+                    "Conversation history contains an unauthorized message role."
+                )
+            provider_messages.append(
+                {
+                    "role": history_item.role,
+                    "content": history_item.content,
+                }
+            )
+
+        # Append the latest validated user message exactly once at the end.
+        provider_messages.append({"role": "user", "content": user_message})
+        return provider_messages
+
     async def generate_response(
         self,
         user_message: str,
         system_prompt: str,
+        conversation_history: Sequence[LLMMessage] = (),
     ) -> LLMGenerationResult:
-        """Send a single async chat completion request to Groq without automatic retries."""
+        """Send a single async multi-turn chat completion request to Groq without retries."""
+        provider_messages = self._build_provider_messages(
+            system_prompt=system_prompt,
+            conversation_history=conversation_history,
+            user_message=user_message,
+        )
+
         request_start_time = time.perf_counter()
 
         try:
             completion_response = await self._client.chat.completions.create(
                 model=self._model_id,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
-                ],
+                messages=provider_messages,
                 reasoning_effort=self._reasoning_effort,
                 include_reasoning=self._include_reasoning,
                 max_completion_tokens=self._max_completion_tokens,
@@ -148,7 +189,6 @@ class GroqLLMProvider(BaseLLMProvider):
                 "Please try again later or verify GROQ_MODEL."
             ) from None
         except groq.BadRequestError as bad_request_error:
-            # Inspect status/code safely in logs without exposing raw provider payload to clients.
             logger.warning(
                 "Groq rejected request parameters for model '%s' (status=%s).",
                 self._model_id,
