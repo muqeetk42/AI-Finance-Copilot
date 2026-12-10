@@ -18,6 +18,27 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-10 — Phase 2.4: Multi-Turn Conversation Context & Behaviour Refinement Completed
+
+- **Area:** Backend | Frontend | LLM | Safety | Architecture
+- **Decision / Change:**
+  - Extended `ChatRequest` backward-compatibly with optional `history` (`list[ConversationHistoryMessage]`, accepting strictly `user` and `assistant` roles, rejecting `system`/`developer`/`tool` with HTTP 422, validating non-blank content, individual lengths, max 20 items, and max 20,000 total characters).
+  - Implemented dual-budget context trimming in `ChatService.prepare_context_history()` (default `LLM_MAX_HISTORY_TURNS=5` = 10 messages and `LLM_MAX_CONTEXT_CHARS=8000`) plus trailing latest-message deduplication and chronological ordering; added `context_messages_used` to `ChatResponse` and updated `shared/contracts/openapi.json`.
+  - Updated `BaseLLMProvider`, `GroqLLMProvider` (with defense-in-depth role validation and backend-anchored system prompt), and `MockLLMProvider` to accept chronological `LLMMessage` history.
+  - Refined `FINANCIAL_COPILOT_SYSTEM_PROMPT` (`backend/app/core/prompts.py`) to handle follow-ups and user corrections, prohibit speculative allocation splits on essential near-term funds, avoid unsupported probability estimates or unverified current interest rates/tax figures, and request concise plain prose without tables or raw LaTeX.
+  - Added `frontend/src/lib/conversation.ts` (bounded history builder excluding truncated/incomplete/failed turns + session-ID race guard), wired multi-turn `history` and `AbortController` into `api.ts` and `ChatInterface.tsx`, and added a **New Chat** reset button keeping all state strictly in local React memory.
+  - Expanded offline automated tests (`25` backend `pytest` tests + `4` frontend Node unit tests + `tsc --noEmit` + `next build`) and completed a live 3-turn browser E2E verification (`$2,500 -> $15,000 -> updated $3,000 -> $18,000`, `3,120` total tokens, `0.872s` avg latency, `0` errors, `0` truncations, plus verified `New Chat` reset).
+- **Rationale:**
+  - Stateless client-passed bounded history enables natural multi-turn follow-ups and user corrections with zero database, zero `localStorage`, and predictable free-tier token growth.
+  - Pairing `AbortController` with a monotonically increasing session counter guarantees stale in-flight replies can never appear in a newly reset conversation.
+- **Safety / Reliability Impact:**
+  - Client-supplied `system`, `developer`, and `tool` roles are rejected at both Pydantic schema validation (`422`) and inside `GroqLLMProvider` (`defense in depth`), ensuring the backend system prompt remains authoritative.
+  - Conciseness and plain-prose directives eliminated Markdown tables, hash headers, and raw LaTeX in live output and reduced completion tokens to `~109` tokens/turn; minor observation: GPT-OSS 120B still occasionally emits `**bold**` asterisks on numbers/titles despite plain-text instructions.
+- **Next Steps:**
+  - Await instructions for Phase 3 (deterministic Python financial calculators in `backend/app/finance/`).
+
+---
+
 ## 2026-12-09 — Phase 2.3: Modular LLM Integration into Finance Copilot Completed
 
 - **Area:** LLM | Backend | Frontend | Safety | Architecture

@@ -14,12 +14,12 @@ An experimental AI-powered financial education assistant built with a modular, r
 
 ---
 
-## Current Status: Phase 2.3 — Modular LLM Integration
+## Current Status: Phase 2.4 — Multi-Turn Conversation Context & Behaviour Refinement
 
-- **LLM Provider Layer (`backend/app/llm/`)** — Lightweight, framework-free provider abstraction (`BaseLLMProvider`, `GroqLLMProvider` using `groq.AsyncGroq`, `MockLLMProvider`, and `create_llm_provider` factory). Supports `LLM_PROVIDER=groq` (`openai/gpt-oss-120b` by default) and `LLM_PROVIDER=mock` without ever silently falling back to mock when Groq fails.
-- **Centralized Financial System Prompt (`backend/app/core/prompts.py`)** — Enforces educational boundaries, missing-context clarification (never assuming country or tax year), numerical humility (distinguishing illustrative estimates from verified math), constructive financial safety refusals, and clean Markdown output.
-- **Backend (`backend/`)** — Python + FastAPI server exposing `GET /health` and `POST /chat` with Pydantic validation, CORS support, non-blocking async provider calls, truncation detection (`was_truncated`, `truncation_notice`), latency/token reporting, sanitized error handling (`422`, `429`, `502`, `503`, `504`), and 20 offline `pytest` tests.
-- **Frontend (`frontend/`)** — Next.js + React + TypeScript minimal responsive chat UI maintaining conversation history in local React state, distinguishing live `AI Response` vs. `Mock Response` badges, surfacing truncation and provider error notices clearly, and displaying an experimental educational disclaimer.
+- **Stateless Multi-Turn Conversation Context (`frontend/` + `backend/`)** — Conversation turns remain strictly in local React state (`useState`, zero `localStorage`, zero database). Follow-up requests send up to `5` prior completed turns (`10` messages) bounded by an `8,000`-character context budget, preserving chronological order, excluding errors/loading states/truncated replies, preventing latest-message duplication, and providing a **New Chat** button with `AbortController` + session-counter guards so stale in-flight replies never leak into a newly reset chat.
+- **Role Security & Backend Authority (`backend/app/schemas/chat.py`, `backend/app/services/chat_service.py`)** — `ChatRequest.history` accepts only `user` and `assistant` roles (rejecting client-supplied `system`, `developer`, and `tool` roles with `HTTP 422`), enforces individual message, array length, and total payload limits, and keeps `FINANCIAL_COPILOT_SYSTEM_PROMPT` controlled exclusively by the backend.
+- **Refined Plain-Prose Financial System Prompt (`backend/app/core/prompts.py`)** — Supports follow-ups and user corrections to prior assumptions, avoids speculative allocation splits for essential near-term expenses, avoids unsupported probability estimates or unverified current interest/tax figures, and formats responses in readable plain prose without raw Markdown or LaTeX symbols.
+- **Swappable LLM Provider Layer (`backend/app/llm/`)** — Framework-free async abstraction (`BaseLLMProvider`, `GroqLLMProvider` via `groq.AsyncGroq`, `MockLLMProvider`, `create_llm_provider`) supporting `LLM_PROVIDER=groq` (`openai/gpt-oss-120b`) and `LLM_PROVIDER=mock` with zero silent fallback from Groq to mock.
 - **API Contract (`shared/contracts/openapi.json`)** — Exported directly from FastAPI's generated OpenAPI 3.1 schema (also served live at `http://127.0.0.1:8000/openapi.json` and `http://127.0.0.1:8000/docs`).
 - **Deferred for Future Phases** — Deterministic Python financial calculators (`backend/app/finance/`), tool calling (`backend/app/tools/`), RAG & trusted sources (`backend/app/knowledge/`), persistent memory, authentication, databases, and dashboards remain intentionally unimplemented.
 
@@ -57,6 +57,7 @@ Copy-Item .env.example .env
 # Edit backend/.env locally:
 #   - For live Groq inference: set LLM_PROVIDER=groq, GROQ_API_KEY=<your_key>, GROQ_MODEL=openai/gpt-oss-120b
 #   - For offline mock mode:   set LLM_PROVIDER=mock
+#   - Optional context caps:   LLM_MAX_HISTORY_TURNS=5, LLM_MAX_CONTEXT_CHARS=8000
 
 # 5. Run the offline automated backend test suite (makes zero live API calls)
 pytest -v
@@ -85,7 +86,8 @@ npm install
 # 2. Ensure local non-secret API URL config exists
 Copy-Item .env.example .env.local -Force
 
-# 3. Verify TypeScript types and production build (optional)
+# 3. Run offline frontend unit tests, type checks, and production build (optional)
+npm test
 npm run typecheck
 npm run build
 
@@ -93,7 +95,7 @@ npm run build
 npm run dev
 ```
 
-Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.0.1:3000`, not a LAN IP, to match default local CORS settings)* and send a financial question.
+Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.0.1:3000`, not a LAN IP, to match default local CORS settings)*. Ask a question, try follow-ups in the same conversation, or click **New Chat** to start fresh.
 
 ---
 
@@ -110,7 +112,7 @@ Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.
 Never commit real secrets or API keys. Both `backend/.env` and `frontend/.env.local` are excluded in [.gitignore](./.gitignore).
 
 - **`backend/.env`** — Server-side configuration and `GROQ_API_KEY` (never exposed to the browser or committed to Git).
-- **`frontend/.env.local`** — Public frontend settings only (`NEXT_PUBLIC_API_BASE_URL`). **Never place secret API keys in `NEXT_PUBLIC_` variables.**
+- **`frontend/.env.local`** — Public frontend settings only (`NEXT_PUBLIC_API_BASE_URL`, optional `NEXT_PUBLIC_MAX_HISTORY_TURNS`, `NEXT_PUBLIC_MAX_CONTEXT_CHARS`). **Never place secret API keys in `NEXT_PUBLIC_` variables.**
 
 ---
 
