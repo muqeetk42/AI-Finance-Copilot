@@ -18,6 +18,26 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-10 — Phase 3.1: Standalone Deterministic Financial Calculation Engine Completed
+
+- **Area:** Finance Math | Backend | Safety | Architecture
+- **Decision / Change:**
+  - Implemented the standalone deterministic financial calculation library inside `backend/app/finance/` (`__init__.py`, `models.py`, `compound_interest.py`, `recurring_investment.py`, `loan.py`, `emergency_fund.py`, `savings_goal.py`) using 50-digit `decimal.localcontext()` arithmetic, `ROUND_HALF_UP` to 2 decimal places (`0.01`), explicit nominal-vs-effective annual rate reporting (`EAR` to 4 decimal places), and currency-agnostic numeric outputs.
+  - Enforced strict Pydantic input models (`extra="forbid"`, `frozen=True`) rejecting Python binary `float`, `bool`, non-finite values (`NaN`, `Infinity`), negative/zero invalid ranges, unsupported enums, missing fields, and overflow bounds (`1e12` currency units, `100%` rate, `100` years / `1,200` months).
+  - Distinguished theoretical unrounded loan repayment/interest totals from equal cent-rounded installment schedule totals in `LoanEMIResult`, and handled zero-interest, zero-contribution, and already-achieved target edge cases without division by zero.
+  - Added `17` offline tests in `backend/tests/test_finance.py` independently cross-checking closed-form results against infinite-precision `fractions.Fraction` arithmetic, 60-month iterative SIP recurrence, 36-month exact loan amortization simulation, and bidirectional savings-goal inversion (`42/42` backend `pytest` tests passing, plus `4/4` frontend unit tests and `tsc --noEmit` passing).
+  - Documented complete formulas, bounds, assumptions, rounding conventions, and limitations in `docs/financial_calculators.md` and updated `README.md`.
+- **Rationale:**
+  - Directly addresses the Phase 2.2 pilot benchmark findings (`+$27.16` LLM error on 36-month loan interest and `(1.005)^60` drift on compound annuity math) by isolating exact financial math in independently verified, LLM-free Python functions ready for Phase 3.2 structured tool calling.
+- **Safety / Reliability Impact:**
+  - Eliminates binary IEEE-754 floating-point drift and guarantees deterministic, auditable math with explicit assumptions and rounding notices.
+  - AST import tests verify `backend/app/finance/` has zero imports from `groq`, `fastapi`, `httpx`, or `app.llm`.
+  - Zero live Groq API calls were executed; existing `/chat` endpoint, OpenAPI contract, and frontend remain completely untouched.
+- **Next Steps:**
+  - Await instructions for Phase 3.2 (structured tool registry in `backend/app/tools/` connecting deterministic calculators to the LLM safely).
+
+---
+
 ## 2026-12-10 — Phase 2.4: Multi-Turn Conversation Context & Behaviour Refinement Completed
 
 - **Area:** Backend | Frontend | LLM | Safety | Architecture

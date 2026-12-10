@@ -10,18 +10,21 @@ An experimental AI-powered financial education assistant built with a modular, r
 - Taxation concepts
 - General financial planning
 
-> **Experimental Financial Safety Disclaimer:** Finance Copilot is an experimental financial education assistant. Responses are strictly for general educational purposes, do not constitute personalized financial, investment, tax, or legal advice, and any numerical estimates or calculations are **not independently verified**. Always confirm critical financial figures with a dedicated calculator, official government/tax guidance, or a licensed professional.
+> **Experimental Financial Safety Disclaimer:** Finance Copilot is an experimental financial education assistant. Responses are strictly for general educational purposes, do not constitute personalized financial, investment, tax, or legal advice, and chat-generated numerical estimates are **not yet wired to the deterministic calculator engine**. Always confirm critical financial figures with a dedicated calculator, official government/tax guidance, or a licensed professional.
 
 ---
 
-## Current Status: Phase 2.4 — Multi-Turn Conversation Context & Behaviour Refinement
+## Current Status: Phase 3.1 — Deterministic Financial Calculation Engine (Standalone)
 
-- **Stateless Multi-Turn Conversation Context (`frontend/` + `backend/`)** — Conversation turns remain strictly in local React state (`useState`, zero `localStorage`, zero database). Follow-up requests send up to `5` prior completed turns (`10` messages) bounded by an `8,000`-character context budget, preserving chronological order, excluding errors/loading states/truncated replies, preventing latest-message duplication, and providing a **New Chat** button with `AbortController` + session-counter guards so stale in-flight replies never leak into a newly reset chat.
-- **Role Security & Backend Authority (`backend/app/schemas/chat.py`, `backend/app/services/chat_service.py`)** — `ChatRequest.history` accepts only `user` and `assistant` roles (rejecting client-supplied `system`, `developer`, and `tool` roles with `HTTP 422`), enforces individual message, array length, and total payload limits, and keeps `FINANCIAL_COPILOT_SYSTEM_PROMPT` controlled exclusively by the backend.
-- **Refined Plain-Prose Financial System Prompt (`backend/app/core/prompts.py`)** — Supports follow-ups and user corrections to prior assumptions, avoids speculative allocation splits for essential near-term expenses, avoids unsupported probability estimates or unverified current interest/tax figures, and formats responses in readable plain prose without raw Markdown or LaTeX symbols.
-- **Swappable LLM Provider Layer (`backend/app/llm/`)** — Framework-free async abstraction (`BaseLLMProvider`, `GroqLLMProvider` via `groq.AsyncGroq`, `MockLLMProvider`, `create_llm_provider`) supporting `LLM_PROVIDER=groq` (`openai/gpt-oss-120b`) and `LLM_PROVIDER=mock` with zero silent fallback from Groq to mock.
-- **API Contract (`shared/contracts/openapi.json`)** — Exported directly from FastAPI's generated OpenAPI 3.1 schema (also served live at `http://127.0.0.1:8000/openapi.json` and `http://127.0.0.1:8000/docs`).
-- **Deferred for Future Phases** — Deterministic Python financial calculators (`backend/app/finance/`), tool calling (`backend/app/tools/`), RAG & trusted sources (`backend/app/knowledge/`), persistent memory, authentication, databases, and dashboards remain intentionally unimplemented.
+- **Deterministic Financial Calculation Engine (`backend/app/finance/`)** — Standalone, currency-agnostic Python `Decimal` (50-digit internal precision, `ROUND_HALF_UP` to 2 decimal places) calculation library with strict Pydantic validation (rejecting binary `float`, `bool`, non-finite values, and out-of-range inputs) across five calculators:
+  1. **Compound Interest** (`compound_interest.py`)
+  2. **Recurring Investment / SIP** (`recurring_investment.py`)
+  3. **Loan EMI** (`loan.py`)
+  4. **Emergency Fund** (`emergency_fund.py`)
+  5. **Savings Goal** (`savings_goal.py`)
+  See [docs/financial_calculators.md](./docs/financial_calculators.md) for complete mathematical formulas, supported bounds, assumptions, and rounding conventions. *(Not connected to the LLM or `/chat` endpoint yet; operates 100% independently.)*
+- **Stateless Multi-Turn Chat Pipeline (`frontend/` + `backend/`)** — Local React state (`useState`, zero `localStorage`, zero database), bounded chronological context window (`5` turns / `8,000` chars), **New Chat** reset with `AbortController` + session guard, swappable async LLM abstraction (`backend/app/llm/` supporting `LLM_PROVIDER=groq` and `LLM_PROVIDER=mock`), and OpenAPI contract ([shared/contracts/openapi.json](./shared/contracts/openapi.json)).
+- **Deferred for Future Phases** — Tool calling (`backend/app/tools/`) connecting the LLM to `backend/app/finance/`, RAG & trusted sources (`backend/app/knowledge/`), persistent memory, authentication, databases, and dashboards remain intentionally unimplemented.
 
 ---
 
@@ -34,7 +37,7 @@ An experimental AI-powered financial education assistant built with a modular, r
 
 ## Local Setup & Startup Instructions
 
-### 1. Backend Setup & Startup (FastAPI)
+### 1. Backend Setup, Offline Tests & Startup (FastAPI)
 
 Open a terminal in the project root (`AI Finance Copilot/`):
 
@@ -59,7 +62,7 @@ Copy-Item .env.example .env
 #   - For offline mock mode:   set LLM_PROVIDER=mock
 #   - Optional context caps:   LLM_MAX_HISTORY_TURNS=5, LLM_MAX_CONTEXT_CHARS=8000
 
-# 5. Run the offline automated backend test suite (makes zero live API calls)
+# 5. Run all offline backend tests (finance engine + API + LLM abstraction; zero live API calls)
 pytest -v
 
 # 6. Start the FastAPI server on http://127.0.0.1:8000
@@ -95,13 +98,14 @@ npm run build
 npm run dev
 ```
 
-Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.0.1:3000`, not a LAN IP, to match default local CORS settings)*. Ask a question, try follow-ups in the same conversation, or click **New Chat** to start fresh.
+Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.0.1:3000`, not a LAN IP, to match default local CORS settings)*.
 
 ---
 
-## Standalone LLM Tools & Benchmarks
+## Standalone Tools, Benchmarks & Documentation
 
-- **Connection check:** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_groq_connection.py`
+- **Financial calculators reference:** [docs/financial_calculators.md](./docs/financial_calculators.md)
+- **Groq connection check:** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_groq_connection.py`
 - **Pilot benchmark (dry run):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_benchmark.py --pilot --dry-run`
 - **Pilot benchmark (live 5 questions):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_benchmark.py --pilot --limit 5`
 
