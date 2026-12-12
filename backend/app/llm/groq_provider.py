@@ -1,14 +1,25 @@
-"""Asynchronous Groq SDK provider adapter for Finance Copilot (Phase 2.4).
+"""Asynchronous Groq SDK provider adapter for Finance Copilot (Phase 3.4A).
 
-Uses `groq.AsyncGroq` for non-blocking multi-turn chat completions, enforces zero
-automatic retries to protect free-tier quotas, always places the authoritative
-backend system prompt first, rejects any unauthorized role in history as defense
-in depth, hides internal reasoning tokens, and maps SDK errors to sanitized
-`LLMProviderError` subclasses.
+Supports standard multi-turn chat completions (`generate_response`), native local
+function calling (`generate_with_tools`), and sanitized HTTP rate-limit header
+extraction (`x-ratelimit-*` and `retry-after`) via `AsyncGroq.with_raw_response`.
+
+Key Design & Security Safeguards:
+- Enforces `max_retries=0`, `reasoning_effort="low"`, and `include_reasoning=False`
+  (never passing `reasoning_format`, which is mutually exclusive with
+  `include_reasoning` and rejects `"raw"` during tool use).
+- Never enables Groq built-in web search, code execution, or remote tools: only
+  local `type="function"` schemas exported from our registry are accepted.
+- Captures sanitized rate-limit headers from both successful responses and HTTP
+  429 `RateLimitError` responses without reading or logging credentials.
+- Treats valid native `tool_calls` with empty/null `message.content` as a normal
+  tool-call response rather than raising `LLMEmptyResponseError`.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+import copy
 import logging
+import re
 import time
 from typing import Any
 
@@ -17,6 +28,8 @@ from groq import AsyncGroq
 
 from app.core.config import INVALID_API_KEY_PLACEHOLDERS
 from app.llm.base import (
+    ALLOWED_CLIENT_HISTORY_ROLES,
+    ALLOWED_INTERNAL_TOOL_ROLES,
     BaseLLMProvider,
     LLMAuthenticationError,
     LLMConfigurationError,
@@ -26,16 +39,150 @@ from app.llm.base import (
     LLMModelUnavailableError,
     LLMNetworkError,
     LLMRateLimitError,
+    LLMRateLimitInfo,
     LLMTimeoutError,
     LLMTokenUsage,
+    LLMToolCall,
+    LLMToolCallError,
+    LLMToolConversationMessage,
     LLMUnexpectedError,
+    ToolChoiceMode,
 )
 
-# Log only sanitized operational error classes — never API keys or raw headers.
+# Log only sanitized operational error classes — never API keys, raw headers, or reasoning.
 logger = logging.getLogger("finance_copilot.llm.groq")
 
-# Only these roles may ever appear inside client-derived conversation history.
-ALLOWED_HISTORY_ROLES: frozenset[str] = frozenset({"user", "assistant"})
+# Retained alias for existing tests importing ALLOWED_HISTORY_ROLES directly.
+ALLOWED_HISTORY_ROLES: frozenset[str] = ALLOWED_CLIENT_HISTORY_ROLES
+
+# Supported Groq native tool_choice strings for local function calling.
+ALLOWED_TOOL_CHOICE_MODES: frozenset[str] = frozenset({"auto", "none", "required"})
+
+# Matches Go-style duration tokens emitted by Groq reset headers (e.g. "7.66s", "2m59.56s", "500ms").
+_DURATION_TOKEN_PATTERN = re.compile(r"(\d+(?:\.\d+)?)(h|m(?!s)|ms|s)")
+
+
+def _read_attr_or_key(container: Any, field_name: str, default: Any = None) -> Any:
+    """Safely read an attribute from an SDK object or a key from a dict-like mock."""
+    if isinstance(container, dict):
+        return container.get(field_name, default)
+    return getattr(container, field_name, default)
+
+
+def _parse_optional_non_negative_int(raw_value: Any) -> int | None:
+    """Parse an integer header value safely, returning None if absent or malformed."""
+    if raw_value is None:
+        return None
+    text = str(raw_value).strip()
+    if not text:
+        return None
+    try:
+        parsed = int(text)
+    except ValueError:
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def parse_groq_duration_seconds(raw_duration: Any) -> float | None:
+    """Convert Groq reset/retry header strings into non-negative seconds.
+
+    Handles both numeric seconds (`"12"`, `"7.5"`) and Go-style composite
+    durations (`"7.66s"`, `"2m59.56s"`, `"500ms"`, `"1h2m3s"`).
+    """
+    if raw_duration is None:
+        return None
+    text = str(raw_duration).strip().lower()
+    if not text:
+        return None
+
+    # Plain numeric seconds (e.g., standard HTTP `retry-after: 15`).
+    try:
+        plain_seconds = float(text)
+        return round(plain_seconds, 3) if plain_seconds >= 0 else None
+    except ValueError:
+        pass
+
+    # Composite Go-style duration tokens (e.g., "2m59.56s" or "7.66s").
+    matches = _DURATION_TOKEN_PATTERN.findall(text)
+    if not matches:
+        return None
+
+    total_seconds = 0.0
+    unit_multipliers = {
+        "h": 3600.0,
+        "m": 60.0,
+        "s": 1.0,
+        "ms": 0.001,
+    }
+    for number_str, unit in matches:
+        total_seconds += float(number_str) * unit_multipliers[unit]
+    return round(total_seconds, 3)
+
+
+def parse_groq_rate_limit_headers(
+    headers: Mapping[str, Any] | None,
+) -> LLMRateLimitInfo | None:
+    """Extract strictly sanitized Groq rate-limit metadata from HTTP response headers."""
+    if headers is None:
+        return None
+
+    # Normalize header keys to lowercase for case-insensitive lookup across dict/httpx.Headers.
+    try:
+        normalized: dict[str, str] = {
+            str(key).strip().lower(): str(value).strip()
+            for key, value in headers.items()
+        }
+    except Exception:
+        return None
+
+    reset_requests_raw = normalized.get("x-ratelimit-reset-requests") or None
+    reset_tokens_raw = normalized.get("x-ratelimit-reset-tokens") or None
+
+    info = LLMRateLimitInfo(
+        limit_requests=_parse_optional_non_negative_int(
+            normalized.get("x-ratelimit-limit-requests")
+        ),
+        remaining_requests=_parse_optional_non_negative_int(
+            normalized.get("x-ratelimit-remaining-requests")
+        ),
+        limit_tokens=_parse_optional_non_negative_int(
+            normalized.get("x-ratelimit-limit-tokens")
+        ),
+        remaining_tokens=_parse_optional_non_negative_int(
+            normalized.get("x-ratelimit-remaining-tokens")
+        ),
+        reset_requests=reset_requests_raw,
+        reset_requests_seconds=parse_groq_duration_seconds(reset_requests_raw),
+        reset_tokens=reset_tokens_raw,
+        reset_tokens_seconds=parse_groq_duration_seconds(reset_tokens_raw),
+        retry_after_seconds=parse_groq_duration_seconds(normalized.get("retry-after")),
+    )
+    return info if info.has_any_data else None
+
+
+def _extract_bad_request_classification(bad_request_error: groq.BadRequestError) -> tuple[str, str]:
+    """Extract lowercase machine error code and message from Groq BadRequestError for routing only.
+
+    The returned values are used solely to select a sanitized error subclass and
+    are never forwarded verbatim to end users.
+    """
+    error_code = ""
+    error_message = ""
+
+    raw_body = getattr(bad_request_error, "body", None)
+    if isinstance(raw_body, dict):
+        nested_error = raw_body.get("error")
+        if isinstance(nested_error, dict):
+            error_code = str(nested_error.get("code") or "").strip().lower()
+            error_message = str(nested_error.get("message") or "").strip().lower()
+        else:
+            error_code = str(raw_body.get("code") or "").strip().lower()
+            error_message = str(raw_body.get("message") or "").strip().lower()
+
+    if not error_message:
+        error_message = str(bad_request_error).strip().lower()
+
+    return error_code, error_message
 
 
 class GroqLLMProvider(BaseLLMProvider):
@@ -130,40 +277,228 @@ class GroqLLMProvider(BaseLLMProvider):
         provider_messages.append({"role": "user", "content": user_message})
         return provider_messages
 
-    async def generate_response(
+    def _build_tool_provider_messages(
         self,
-        user_message: str,
+        *,
         system_prompt: str,
-        conversation_history: Sequence[LLMMessage] = (),
-    ) -> LLMGenerationResult:
-        """Send a single async multi-turn chat completion request to Groq without retries."""
-        provider_messages = self._build_provider_messages(
-            system_prompt=system_prompt,
-            conversation_history=conversation_history,
-            user_message=user_message,
-        )
+        messages: Sequence[LLMToolConversationMessage],
+    ) -> list[dict[str, Any]]:
+        """Translate internal tool-orchestration messages into Groq's Chat Completions schema.
 
+        Groq Wire Format (`groq 1.7.0` / `openai/gpt-oss-120b`):
+        - `system`: always placed at index 0 from backend-controlled `system_prompt`.
+        - `user`: `{"role": "user", "content": "..."}`
+        - `assistant` with tool calls: `{"role": "assistant", "content": ... , "tool_calls": [...]}`
+        - `tool`: `{"role": "tool", "tool_call_id": "...", "content": "..."}`
+        """
+        if not messages:
+            raise LLMConfigurationError(
+                "Tool-enabled completion request must include at least one conversation message."
+            )
+
+        provider_messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+        ]
+
+        for message in messages:
+            if message.role not in ALLOWED_INTERNAL_TOOL_ROLES:
+                raise LLMConfigurationError(
+                    "Tool orchestration conversation contains an unauthorized message role."
+                )
+
+            if message.role == "user":
+                provider_messages.append(
+                    {
+                        "role": "user",
+                        "content": message.content or "",
+                    }
+                )
+            elif message.role == "assistant":
+                assistant_payload: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": message.content if message.content else None,
+                }
+                if message.tool_calls:
+                    assistant_payload["tool_calls"] = [
+                        {
+                            "id": tool_call.tool_call_id,
+                            "type": "function",
+                            "function": {
+                                "name": tool_call.tool_name,
+                                "arguments": tool_call.raw_arguments_json,
+                            },
+                        }
+                        for tool_call in message.tool_calls
+                    ]
+                provider_messages.append(assistant_payload)
+            elif message.role == "tool":
+                # Groq's ChatCompletionToolMessageParam expects role, tool_call_id, and content.
+                provider_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": message.tool_call_id,
+                        "content": message.content or "",
+                    }
+                )
+
+        return provider_messages
+
+    def _adapt_tool_schemas_for_groq(
+        self,
+        tools: Sequence[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Validate and isolate provider-facing function-tool schemas for Groq.
+
+        Security & Compatibility Guarantees:
+        - Permits ONLY `type == "function"` local tool definitions; explicitly
+          blocks Groq built-in web search (`browser_search`), code execution
+          (`code_interpreter`), or any remote tool types.
+        - Deep-copies schemas so provider adaptation never mutates the shared
+          provider-independent `ToolRegistry` objects or weakens server-side validation.
+        - Does not inject `strict=True`, preserving standard Groq non-strict
+          function-calling compatibility on `openai/gpt-oss-120b`.
+        """
+        adapted_schemas: list[dict[str, Any]] = []
+
+        for raw_schema in tools:
+            if not isinstance(raw_schema, dict):
+                raise LLMConfigurationError(
+                    "Each tool definition passed to GroqLLMProvider must be a dictionary."
+                )
+
+            tool_type = raw_schema.get("type")
+            if tool_type != "function":
+                raise LLMConfigurationError(
+                    f"Unsupported or disallowed tool type '{tool_type}'. "
+                    "Only local 'function' tools are permitted."
+                )
+
+            function_block = raw_schema.get("function")
+            if not isinstance(function_block, dict):
+                raise LLMConfigurationError(
+                    "Each function tool schema must contain a 'function' definition dictionary."
+                )
+
+            function_name = function_block.get("name")
+            if not isinstance(function_name, str) or not function_name.strip():
+                raise LLMConfigurationError(
+                    "Each function tool schema must specify a non-empty function 'name'."
+                )
+
+            parameters_block = function_block.get("parameters")
+            if not isinstance(parameters_block, dict):
+                raise LLMConfigurationError(
+                    f"Function tool '{function_name}' must specify a 'parameters' JSON Schema object."
+                )
+
+            adapted_function: dict[str, Any] = {
+                "name": function_name.strip(),
+                "description": str(function_block.get("description") or "").strip(),
+                "parameters": copy.deepcopy(parameters_block),
+            }
+            adapted_schemas.append(
+                {
+                    "type": "function",
+                    "function": adapted_function,
+                }
+            )
+
+        return adapted_schemas
+
+    def _extract_validated_tool_calls(self, raw_message: Any) -> tuple[LLMToolCall, ...]:
+        """Parse and strictly validate native `tool_calls` returned by Groq."""
+        raw_tool_calls = _read_attr_or_key(raw_message, "tool_calls", None)
+        if raw_tool_calls is None:
+            return ()
+
+        if not isinstance(raw_tool_calls, (list, tuple)):
+            logger.warning("Groq returned an unexpected non-list tool_calls structure.")
+            raise LLMToolCallError(
+                "The AI provider returned an unexpected tool-call structure.",
+                error_code="malformed_tool_call_response",
+            )
+
+        validated_calls: list[LLMToolCall] = []
+        for raw_call in raw_tool_calls:
+            call_id = _read_attr_or_key(raw_call, "id", None)
+            call_type = _read_attr_or_key(raw_call, "type", "function")
+            function_obj = _read_attr_or_key(raw_call, "function", None)
+
+            if call_type is not None and call_type != "function":
+                logger.warning("Groq returned unsupported tool call type '%s'.", call_type)
+                raise LLMToolCallError(
+                    "The AI provider returned an unsupported tool call type.",
+                    error_code="malformed_tool_call_response",
+                )
+
+            tool_name = _read_attr_or_key(function_obj, "name", None) if function_obj is not None else None
+            raw_arguments = (
+                _read_attr_or_key(function_obj, "arguments", None)
+                if function_obj is not None
+                else None
+            )
+
+            if (
+                not isinstance(call_id, str)
+                or not call_id.strip()
+                or not isinstance(tool_name, str)
+                or not tool_name.strip()
+                or not isinstance(raw_arguments, str)
+            ):
+                logger.warning("Groq returned a tool call entry with missing or non-string fields.")
+                raise LLMToolCallError(
+                    "The AI provider returned a malformed tool call payload.",
+                    error_code="malformed_tool_call_response",
+                )
+
+            validated_calls.append(
+                LLMToolCall(
+                    tool_call_id=call_id.strip(),
+                    tool_name=tool_name.strip(),
+                    raw_arguments_json=raw_arguments,
+                )
+            )
+
+        return tuple(validated_calls)
+
+    async def _execute_groq_completion(
+        self,
+        *,
+        request_kwargs: dict[str, Any],
+        allow_tool_calls: bool,
+    ) -> LLMGenerationResult:
+        """Invoke `AsyncGroq` (capturing rate-limit headers when available) and normalize output."""
         request_start_time = time.perf_counter()
+        rate_limit_info: LLMRateLimitInfo | None = None
+
+        completions_resource = self._client.chat.completions
+        raw_response_resource = getattr(completions_resource, "with_raw_response", None)
 
         try:
-            completion_response = await self._client.chat.completions.create(
-                model=self._model_id,
-                messages=provider_messages,
-                reasoning_effort=self._reasoning_effort,
-                include_reasoning=self._include_reasoning,
-                max_completion_tokens=self._max_completion_tokens,
-            )
+            if raw_response_resource is not None and hasattr(raw_response_resource, "create"):
+                # Use Groq's `with_raw_response` to read sanitized `x-ratelimit-*` HTTP headers.
+                raw_api_response = await raw_response_resource.create(**request_kwargs)
+                rate_limit_info = parse_groq_rate_limit_headers(
+                    getattr(raw_api_response, "headers", None)
+                )
+                completion_response = await raw_api_response.parse()
+            else:
+                # Backward-compatible path for lightweight injected offline mock clients.
+                completion_response = await completions_resource.create(**request_kwargs)
         except (groq.AuthenticationError, groq.PermissionDeniedError):
             logger.warning("Groq authentication or permission error occurred.")
             raise LLMAuthenticationError(
                 "The backend could not authenticate with the AI provider. "
                 "Please verify your GROQ_API_KEY configuration."
             ) from None
-        except groq.RateLimitError:
+        except groq.RateLimitError as rate_limit_error:
+            error_headers = getattr(getattr(rate_limit_error, "response", None), "headers", None)
+            captured_limit_info = parse_groq_rate_limit_headers(error_headers)
             logger.warning("Groq rate limit reached.")
             raise LLMRateLimitError(
                 "The AI service rate limit has been reached. "
-                "Please wait a moment and try your question again."
+                "Please wait a moment and try your question again.",
+                rate_limit_info=captured_limit_info,
             ) from None
         except groq.APITimeoutError:
             logger.warning(
@@ -189,11 +524,27 @@ class GroqLLMProvider(BaseLLMProvider):
                 "Please try again later or verify GROQ_MODEL."
             ) from None
         except groq.BadRequestError as bad_request_error:
+            error_code, error_message = _extract_bad_request_classification(bad_request_error)
             logger.warning(
-                "Groq rejected request parameters for model '%s' (status=%s).",
+                "Groq rejected request parameters for model '%s' (status=%s, code=%s).",
                 self._model_id,
                 getattr(bad_request_error, "status_code", "400"),
+                error_code or "bad_request",
             )
+            if error_code == "tool_use_failed" or "tool_use_failed" in error_message:
+                raise LLMToolCallError(
+                    "The AI model could not generate a valid structured tool call for this request. "
+                    "Please try rephrasing your question.",
+                    error_code="provider_tool_use_failed",
+                ) from None
+            if allow_tool_calls and any(
+                keyword in error_message
+                for keyword in ("tool", "schema", "function", "parameters")
+            ):
+                raise LLMToolCallError(
+                    "The AI provider rejected the tool schema or tool-calling parameters for the configured model.",
+                    error_code="provider_schema_rejected",
+                ) from None
             raise LLMModelUnavailableError(
                 "The AI provider rejected the request configuration for the selected model. "
                 "Please verify GROQ_MODEL and model parameters."
@@ -219,7 +570,7 @@ class GroqLLMProvider(BaseLLMProvider):
 
         elapsed_seconds = round(time.perf_counter() - request_start_time, 3)
 
-        # Extract strictly visible `message.content` (never read internal reasoning).
+        # Extract strictly visible `message.content` and `message.tool_calls` — never `reasoning`.
         choices = getattr(completion_response, "choices", None) or []
         first_choice = choices[0] if choices else None
         finish_reason = (
@@ -228,13 +579,19 @@ class GroqLLMProvider(BaseLLMProvider):
             else "unknown"
         )
         raw_message = getattr(first_choice, "message", None) if first_choice else None
-        raw_content = getattr(raw_message, "content", None) if raw_message else None
+        raw_content = _read_attr_or_key(raw_message, "content", None) if raw_message else None
         visible_content = raw_content.strip() if isinstance(raw_content, str) else ""
 
-        # Explicitly treat blank/missing visible content as a provider error.
-        if not visible_content:
+        extracted_tool_calls: tuple[LLMToolCall, ...] = (
+            self._extract_validated_tool_calls(raw_message)
+            if allow_tool_calls and raw_message is not None
+            else ()
+        )
+
+        # Valid tool calls with empty assistant text are normal and MUST NOT raise LLMEmptyResponseError.
+        if not visible_content and not extracted_tool_calls:
             logger.warning(
-                "Groq returned empty visible content (finish_reason=%s).",
+                "Groq returned neither visible content nor tool calls (finish_reason=%s).",
                 finish_reason,
             )
             raise LLMEmptyResponseError(
@@ -263,6 +620,70 @@ class GroqLLMProvider(BaseLLMProvider):
             was_truncated=was_truncated,
             latency_seconds=elapsed_seconds,
             token_usage=token_usage,
+            tool_calls=extracted_tool_calls,
+            rate_limit_info=rate_limit_info,
+        )
+
+    async def generate_response(
+        self,
+        user_message: str,
+        system_prompt: str,
+        conversation_history: Sequence[LLMMessage] = (),
+    ) -> LLMGenerationResult:
+        """Send a single async multi-turn chat completion request to Groq without tools."""
+        provider_messages = self._build_provider_messages(
+            system_prompt=system_prompt,
+            conversation_history=conversation_history,
+            user_message=user_message,
+        )
+
+        request_kwargs: dict[str, Any] = {
+            "model": self._model_id,
+            "messages": provider_messages,
+            "reasoning_effort": self._reasoning_effort,
+            "include_reasoning": self._include_reasoning,
+            "max_completion_tokens": self._max_completion_tokens,
+        }
+        return await self._execute_groq_completion(
+            request_kwargs=request_kwargs,
+            allow_tool_calls=False,
+        )
+
+    async def generate_with_tools(
+        self,
+        *,
+        system_prompt: str,
+        messages: Sequence[LLMToolConversationMessage],
+        tools: Sequence[dict[str, Any]] = (),
+        tool_choice: ToolChoiceMode | None = "auto",
+    ) -> LLMGenerationResult:
+        """Send a single async tool-enabled completion request to Groq without retries."""
+        provider_messages = self._build_tool_provider_messages(
+            system_prompt=system_prompt,
+            messages=messages,
+        )
+
+        request_kwargs: dict[str, Any] = {
+            "model": self._model_id,
+            "messages": provider_messages,
+            "reasoning_effort": self._reasoning_effort,
+            "include_reasoning": self._include_reasoning,
+            "max_completion_tokens": self._max_completion_tokens,
+        }
+
+        if tools:
+            adapted_tools = self._adapt_tool_schemas_for_groq(tools)
+            if tool_choice is not None and tool_choice not in ALLOWED_TOOL_CHOICE_MODES:
+                raise LLMConfigurationError(
+                    f"Unsupported tool_choice '{tool_choice}'. Allowed values: auto, none, required."
+                )
+            request_kwargs["tools"] = adapted_tools
+            if tool_choice is not None:
+                request_kwargs["tool_choice"] = tool_choice
+
+        return await self._execute_groq_completion(
+            request_kwargs=request_kwargs,
+            allow_tool_calls=True,
         )
 
     async def close(self) -> None:

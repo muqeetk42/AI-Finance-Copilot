@@ -1,6 +1,8 @@
 """Swappable LLM provider abstraction package for Finance Copilot."""
 
 from app.llm.base import (
+    ALLOWED_CLIENT_HISTORY_ROLES,
+    ALLOWED_INTERNAL_TOOL_ROLES,
     BaseLLMProvider,
     ConversationRole,
     LLMAuthenticationError,
@@ -12,15 +14,27 @@ from app.llm.base import (
     LLMNetworkError,
     LLMProviderError,
     LLMRateLimitError,
+    LLMRateLimitInfo,
     LLMTimeoutError,
     LLMTokenUsage,
+    LLMToolCall,
+    LLMToolCallError,
+    LLMToolConversationMessage,
     LLMUnexpectedError,
+    ToolChoiceMode,
+    ToolConversationRole,
 )
 from app.llm.factory import SUPPORTED_LLM_PROVIDERS, create_llm_provider
-from app.llm.groq_provider import GroqLLMProvider
+from app.llm.groq_provider import (
+    GroqLLMProvider,
+    parse_groq_duration_seconds,
+    parse_groq_rate_limit_headers,
+)
 from app.llm.mock_provider import MockLLMProvider
 
 __all__ = [
+    "ALLOWED_CLIENT_HISTORY_ROLES",
+    "ALLOWED_INTERNAL_TOOL_ROLES",
     "BaseLLMProvider",
     "ConversationRole",
     "GroqLLMProvider",
@@ -33,10 +47,18 @@ __all__ = [
     "LLMNetworkError",
     "LLMProviderError",
     "LLMRateLimitError",
+    "LLMRateLimitInfo",
     "LLMTimeoutError",
     "LLMTokenUsage",
+    "LLMToolCall",
+    "LLMToolCallError",
+    "LLMToolConversationMessage",
     "LLMUnexpectedError",
     "MockLLMProvider",
     "SUPPORTED_LLM_PROVIDERS",
+    "ToolChoiceMode",
+    "ToolConversationRole",
     "create_llm_provider",
+    "parse_groq_duration_seconds",
+    "parse_groq_rate_limit_headers",
 ]

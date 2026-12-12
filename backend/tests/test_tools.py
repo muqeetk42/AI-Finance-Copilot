@@ -447,7 +447,7 @@ def test_tools_package_has_no_dynamic_code_execution_and_no_llm_provider_imports
     forbidden_call_names = {"eval", "exec", "compile", "__import__"}
 
     py_files = list(tools_dir.glob("*.py"))
-    assert len(py_files) == 5
+    assert len(py_files) == 6
 
     for py_file in py_files:
         parsed_tree = ast.parse(py_file.read_text(encoding="utf-8"))

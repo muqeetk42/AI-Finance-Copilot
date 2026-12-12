@@ -2,7 +2,9 @@
 
 Reuses the Pydantic input/output schemas and calculation functions directly from
 `backend/app/finance/` without duplicating formulas, bounds, or validation rules.
-Descriptions carefully avoid implying that projected investment returns are guaranteed.
+Provider-facing descriptions and field labels are compacted in Phase 3.4A to
+minimize free-tier input tokens while preserving units, percentage scale,
+defaults, assumptions, and non-guaranteed return disclaimers.
 """
 
 from app.finance import (
@@ -26,91 +28,94 @@ from app.tools.dispatcher import ToolDispatcher
 from app.tools.models import ToolDefinition
 from app.tools.registry import ToolRegistry
 
-# Explicit static list of all Phase 3.2 deterministic financial tool definitions.
+# Explicit static list of all five deterministic financial tool definitions.
+# Compact descriptions avoid redundant boilerplate while keeping every domain
+# constraint, unit, default, and illustrative (not guaranteed) disclaimer clear.
 FINANCIAL_TOOL_DEFINITIONS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="calculate_compound_interest",
         description=(
-            "Use when calculating the illustrative future value and total interest earned on a single "
-            "initial lump-sum deposit under discrete compounding (no recurring deposits). "
-            "Requires: principal (currency-agnostic amount >= 0), nominal_annual_rate_percent "
-            "(nominal annual percentage rate, e.g., '5' for 5%, NOT 0.05; supports '0'), "
-            "duration_years (years > 0, up to 100), and compounding_frequency "
-            "('annually', 'semiannually', 'quarterly', 'monthly', 'weekly', or 'daily'). "
-            "Returns future_value, initial_principal, total_interest_earned, and effective_annual_rate_percent. "
-            "Assumes a constant nominal rate, 365-day daily year, fractional exponential compounding for "
-            "non-integer periods, and 2-decimal (0.01) ROUND_HALF_UP precision; excludes taxes, fees, "
-            "and inflation. Results are illustrative and not guaranteed."
+            "Lump-sum discrete compound interest (no recurring deposits). "
+            "Nominal annual % rate, duration in years, 365-day daily basis; "
+            "constant rate, excludes taxes/fees/inflation; illustrative, not guaranteed."
         ),
         input_model=CompoundInterestInput,
         output_model=CompoundInterestResult,
         handler=calculate_compound_interest,
+        field_descriptions={
+            "principal": "Initial lump sum (>=0, <=1e12)",
+            "nominal_annual_rate_percent": "Nominal annual % rate (e.g. '5'=5%, 0-100)",
+            "duration_years": "Years (>0, <=100)",
+            "compounding_frequency": "Compounding interval",
+        },
     ),
     ToolDefinition(
         name="calculate_recurring_investment",
         description=(
-            "Use when projecting the illustrative future value, total contributed capital, and estimated "
-            "growth of an optional starting lump sum combined with equal monthly contributions (SIP). "
-            "Requires: initial_investment (>= 0), monthly_contribution (>= 0), "
-            "nominal_annual_return_rate_percent (nominal annual return in percent, e.g., '6' for 6%, "
-            "compounded monthly; supports '0'), and months (whole integer months, 1 to 1200). "
-            "Optional: contribution_timing ('end_of_month' default ordinary annuity, or 'beginning_of_month' "
-            "annuity due). Assumes constant monthly compounding and steady deposits; excludes taxes, fund "
-            "fees, inflation, and market volatility. Projected investment returns are illustrative only and "
-            "are never guaranteed."
+            "Lump sum + equal monthly contributions (SIP), compounded monthly. "
+            "Nominal annual % return, whole months, default 'end_of_month'. "
+            "Excludes taxes/fees/inflation; illustrative, not guaranteed."
         ),
         input_model=RecurringInvestmentInput,
         output_model=RecurringInvestmentResult,
         handler=calculate_recurring_investment,
+        field_descriptions={
+            "initial_investment": "Starting lump sum (>=0)",
+            "monthly_contribution": "Monthly deposit (>=0)",
+            "nominal_annual_return_rate_percent": "Nominal annual % return (e.g. '6'=6%, 0-100)",
+            "months": "Whole months (1-1200)",
+            "contribution_timing": "Deposit timing",
+        },
     ),
     ToolDefinition(
         name="calculate_loan_emi",
         description=(
-            "Use when calculating the fixed monthly installment (EMI), theoretical unrounded total repayment, "
-            "and theoretical total interest for a fixed-rate amortizing loan. "
-            "Requires: principal (loan amount > 0), nominal_annual_rate_percent (nominal annual interest rate "
-            "in percent, e.g., '8' for 8%, compounded monthly; supports '0' for zero-interest loans), and "
-            "duration_months (whole integer monthly installments, 1 to 1200). "
-            "Also returns illustrative rounded-payment totals (rounded monthly_payment x duration_months), "
-            "which do not represent an actual lender amortization schedule. Assumes equal end-of-month "
-            "payments and excludes origination fees, insurance, prepayment penalties, and taxes."
+            "Fixed-rate amortizing loan EMI, theoretical unrounded totals, and "
+            "illustrative rounded-payment totals (not a lender schedule). "
+            "Nominal annual % rate (monthly compounding, supports '0'), whole months; excludes fees/taxes."
         ),
         input_model=LoanEMIInput,
         output_model=LoanEMIResult,
         handler=calculate_loan_emi,
+        field_descriptions={
+            "principal": "Loan principal (>0, <=1e12)",
+            "nominal_annual_rate_percent": "Nominal annual % rate (e.g. '8'=8%, 0-100)",
+            "duration_months": "Repayment term in whole months (1-1200)",
+        },
     ),
     ToolDefinition(
         name="calculate_emergency_fund",
         description=(
-            "Use when computing an emergency fund target reserve, remaining funding gap (or surplus), and "
-            "estimated months needed to reach the goal. "
-            "Requires: essential_monthly_expenses (> 0) and target_months (desired months of coverage > 0, "
-            "up to 120). Optional: existing_savings (default '0') and monthly_savings_contribution "
-            "(optional monthly amount >= 0; if omitted or '0' while unfunded, months required is null). "
-            "Handles already-funded targets cleanly with 0 gap and 0 months. Conservatively assumes 0% "
-            "interest earned during accumulation, constant monthly expenses, and 2-decimal precision."
+            "Emergency fund target reserve, funding gap/surplus, and months to goal. "
+            "Assumes 0% return and constant essential monthly expenses."
         ),
         input_model=EmergencyFundInput,
         output_model=EmergencyFundResult,
         handler=calculate_emergency_fund,
+        field_descriptions={
+            "essential_monthly_expenses": "Essential monthly expenses (>0)",
+            "target_months": "Coverage months (>0, <=120)",
+            "existing_savings": "Current emergency savings (>=0)",
+            "monthly_savings_contribution": "Monthly addition (>=0)",
+        },
     ),
     ToolDefinition(
         name="calculate_savings_goal",
         description=(
-            "Use when solving for the required monthly savings contribution needed to reach a target amount "
-            "within a given number of months. "
-            "Requires: target_amount (> 0) and duration_months (whole integer months, 1 to 1200). "
-            "Optional: existing_savings (default '0'), nominal_annual_return_rate_percent (nominal annual "
-            "return in percent, default '0', compounded monthly), and contribution_timing ('end_of_month' "
-            "default or 'beginning_of_month'). Returns both theoretical_monthly_contribution (half-up) and "
-            "actionable required_monthly_contribution (rounded upward to 0.01 when needed so the goal does "
-            "not fall short), with projected balances computed consistently from required_monthly_contribution. "
-            "Handles already-achieved goals cleanly. Excludes taxes, fees, and inflation; projected growth is "
-            "illustrative and not guaranteed."
+            "Actionable monthly deposit (rounded up to 0.01 to avoid shortfall) and theoretical "
+            "deposit for a future target over whole months (monthly compounding). "
+            "Excludes taxes/fees; projected growth not guaranteed."
         ),
         input_model=SavingsGoalInput,
         output_model=SavingsGoalResult,
         handler=calculate_savings_goal,
+        field_descriptions={
+            "target_amount": "Target future amount (>0)",
+            "existing_savings": "Starting savings (>=0)",
+            "duration_months": "Whole months to goal (1-1200)",
+            "nominal_annual_return_rate_percent": "Nominal annual % return (0-100)",
+            "contribution_timing": "Deposit timing",
+        },
     ),
 )
 

@@ -9,7 +9,7 @@ Design Principles:
   so deterministic calculation outputs remain distinguishable from AI-generated text.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
@@ -107,6 +107,7 @@ class ToolDefinition:
     output_model: type[BaseModel]
     handler: Callable[[Any], BaseModel]
     category: str = "financial_calculation"
+    field_descriptions: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         if not TOOL_NAME_PATTERN.match(self.name):
@@ -121,6 +122,13 @@ class ToolDefinition:
             raise TypeError(f"Tool '{self.name}' output_model must be a Pydantic BaseModel subclass.")
         if not callable(self.handler):
             raise TypeError(f"Tool '{self.name}' handler must be callable.")
+        if self.field_descriptions is not None:
+            unknown_keys = set(self.field_descriptions) - set(self.input_model.model_fields)
+            if unknown_keys:
+                raise ValueError(
+                    f"Tool '{self.name}' field_descriptions contains unknown field(s): "
+                    f"{sorted(unknown_keys)}."
+                )
 
     @property
     def required_parameters(self) -> list[str]:

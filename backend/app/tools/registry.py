@@ -1,13 +1,19 @@
-"""Provider-independent tool registry and LLM-compatible JSON schema exporter.
+"""Provider-independent tool registry and compact LLM-compatible JSON schema exporter.
 
-Generates clean, flat JSON-Schema function-tool definitions directly from our
-existing Pydantic input models while eliminating fragile or provider-unsupported
-schema constructs (`$ref`, `$defs`, nested `anyOf`, and Pydantic-specific `ge`/`le`
-keys) and representing `Decimal` parameters unambiguously as exact decimal strings.
+Generates clean, flat, token-efficient JSON-Schema function-tool definitions
+directly from our existing Pydantic input models while eliminating fragile or
+provider-unsupported schema constructs (`$ref`, `$defs`, nested `anyOf`, and
+Pydantic-specific `ge`/`le` keys) and representing `Decimal` parameters
+unambiguously as exact decimal strings.
+
+Server-side Pydantic validation in `backend/app/finance/models.py` remains the
+single authoritative source of truth for all constraints and bounds.
 """
 
+from collections.abc import Mapping
 from decimal import Decimal
 from enum import Enum
+import re
 import types
 from typing import Annotated, Any, Union, get_args, get_origin
 
@@ -56,10 +62,18 @@ def _extract_numeric_bounds_from_metadata(metadata_items: list[Any]) -> dict[str
     return bounds
 
 
+def _compact_field_description(raw_description: str) -> str:
+    """Trim redundant punctuation/whitespace while preserving units and domain constraints."""
+    cleaned = re.sub(r"\s+", " ", (raw_description or "").strip())
+    return cleaned.rstrip(".")
+
+
 def build_llm_compatible_parameters_schema(
     input_model: type[BaseModel],
+    *,
+    field_descriptions: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Export an LLM-friendly, flat JSON Schema object from a Pydantic input model.
+    """Export a compact, LLM-friendly, flat JSON Schema object from a Pydantic input model.
 
     Design Guarantees:
     - Uses `input_model.model_json_schema()` and `input_model.model_fields` as the
@@ -67,10 +81,12 @@ def build_llm_compatible_parameters_schema(
     - Inlines all Enum values directly as `{"type": "string", "enum": [...]}` with
       zero `$ref` or `$defs` indirection.
     - Represents every `Decimal` input unambiguously as an exact decimal `string`
-      so LLM JSON tool calls never pass imprecise binary floats.
+      with `EXACT_NON_NEGATIVE_DECIMAL_PATTERN` so LLM tool calls never pass binary floats.
+    - Supports optional concise `field_descriptions` overrides while preserving
+      required fields, defaults, enums, patterns, and numeric constraints intact.
     - Sets `"additionalProperties": false` so unknown arguments are rejected.
     """
-    # Invoke Pydantic's native schema generator to verify schema validity and capture defaults.
+    # Invoke Pydantic's native schema generator to verify schema validity and capture fallbacks.
     raw_pydantic_schema = input_model.model_json_schema()
     properties_schema: dict[str, Any] = {}
     required_fields: list[str] = []
@@ -78,7 +94,12 @@ def build_llm_compatible_parameters_schema(
     for field_name, field_info in input_model.model_fields.items():
         inner_type, is_nullable = _unwrap_optional_annotation(field_info.annotation)
         bounds = _extract_numeric_bounds_from_metadata(list(field_info.metadata))
-        base_description = (field_info.description or "").strip()
+        override_desc = (
+            field_descriptions.get(field_name) if field_descriptions is not None else None
+        )
+        base_description = _compact_field_description(
+            override_desc if override_desc is not None else (field_info.description or "")
+        )
 
         if field_info.is_required():
             required_fields.append(field_name)
@@ -88,43 +109,47 @@ def build_llm_compatible_parameters_schema(
 
         if isinstance(inner_type, type) and issubclass(inner_type, Enum):
             enum_values = [member.value for member in inner_type]
-            description_text = base_description or f"Allowed values: {', '.join(map(str, enum_values))}."
+            short_desc = re.sub(r"\s*\([^)]*'[^)]*\)", "", base_description).strip()
+            description_parts = [short_desc] if short_desc else ["Allowed value"]
             if not field_info.is_required() and field_info.default is not None:
                 default_label = (
                     field_info.default.value
                     if isinstance(field_info.default, Enum)
                     else field_info.default
                 )
-                description_text = f"{description_text} Optional (default: '{default_label}')."
+                if f"'{default_label}'" not in description_parts[0]:
+                    description_parts.append(f"default '{default_label}'")
             property_spec = {
                 "type": "string",
                 "enum": enum_values,
-                "description": description_text,
+                "description": "; ".join(description_parts),
             }
 
         elif inner_type is Decimal:
             description_parts = [base_description] if base_description else []
-            description_parts.append(
-                "Provide as an exact non-negative decimal string (for example: '1000' or '5.25')."
-            )
+            if "decimal" not in base_description.lower():
+                description_parts.append("decimal str")
             if not field_info.is_required():
                 if is_nullable and field_info.default is None:
-                    description_parts.append("Optional; omit this parameter if not provided.")
+                    if "opt" not in base_description.lower():
+                        description_parts.append("opt")
                 elif field_info.default is not None:
-                    description_parts.append(f"Optional (default: '{field_info.default}').")
+                    if "default" not in base_description.lower():
+                        description_parts.append(f"opt, default '{field_info.default}'")
             property_spec = {
                 "type": "string",
                 "pattern": EXACT_NON_NEGATIVE_DECIMAL_PATTERN,
-                "description": " ".join(description_parts),
+                "description": "; ".join(description_parts),
             }
 
         elif inner_type is int:
-            description_text = base_description
+            description_parts = [base_description] if base_description else []
             if not field_info.is_required() and field_info.default is not None:
-                description_text = f"{description_text} Optional (default: {field_info.default})."
+                if "default" not in base_description.lower():
+                    description_parts.append(f"opt, default {field_info.default}")
             property_spec = {
                 "type": "integer",
-                "description": description_text,
+                "description": "; ".join(description_parts),
             }
             if "ge" in bounds:
                 property_spec["minimum"] = int(bounds["ge"])
@@ -229,7 +254,8 @@ class ToolRegistry:
             raise KeyError(f"Tool '{tool_name}' is not registered.")
 
         parameters_schema = build_llm_compatible_parameters_schema(
-            tool_definition.input_model
+            tool_definition.input_model,
+            field_descriptions=tool_definition.field_descriptions,
         )
 
         return {
