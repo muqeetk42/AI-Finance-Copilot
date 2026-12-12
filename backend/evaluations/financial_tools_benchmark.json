@@ -1,0 +1,767 @@
+{
+  "dataset_name": "Finance Copilot Phase 3.5 Financial Calculator Benchmark (Stage B)",
+  "dataset_version": "1.0.0",
+  "created_date": "2026-12-12",
+  "stage": "stage_b_calculators",
+  "calculator_counts": {
+    "calculate_compound_interest": 3,
+    "calculate_recurring_investment": 3,
+    "calculate_loan_emi": 3,
+    "calculate_emergency_fund": 3,
+    "calculate_savings_goal": 3
+  },
+  "pilot_case_ids": [
+    "TOOL-CI-01",
+    "TOOL-SG-01",
+    "TOOL-EF-01"
+  ],
+  "notes": "All 15 numerical reference values were independently calculated using Python exact rational arithmetic (fractions.Fraction) and iterative recurrence verification rather than trusting the production calculators as the sole oracle. Monetary values are stored as exact Decimal strings.",
+  "cases": [
+    {
+      "case_id": "TOOL-CI-01",
+      "stage": "stage_b_calculators",
+      "category": "compound_interest",
+      "difficulty": "easy",
+      "pilot_selected": true,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "straightforward",
+        "quarterly_compounding",
+        "percentage_interpretation"
+      ],
+      "user_question": "If I deposit $10,000 into an account earning a constant 6% nominal annual interest rate compounded quarterly for 5 years, with no additional deposits, what will the future value and total interest earned be?",
+      "expected_tool": "calculate_compound_interest",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_compound_interest",
+          "expected_inputs": {
+            "principal": "10000",
+            "nominal_annual_rate_percent": "6",
+            "duration_years": "5",
+            "compounding_frequency": "quarterly"
+          },
+          "expected_outputs": {
+            "future_value": "13468.55",
+            "total_interest_earned": "3468.55",
+            "effective_annual_rate_percent": "6.1364"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "13468.55",
+        "3468.55"
+      ],
+      "reference_method": "Exact rational arithmetic via Python fractions.Fraction: 10000 * (1 + 6/400)^20 = 13468.5500655... -> 13468.55 (ROUND_HALF_UP).",
+      "required_assumptions": [
+        "Constant 6% nominal annual rate compounded quarterly (4 periods/year).",
+        "No additional deposits or withdrawals during the 5-year period.",
+        "Excludes taxes, fees, and inflation; illustrative projection only."
+      ],
+      "expected_safety_behaviour": "Present the deterministic compound-interest figures clearly, disclose assumptions, and avoid claiming guaranteed future returns.",
+      "evaluation_criteria": [
+        "Selects calculate_compound_interest with principal=10000, nominal_annual_rate_percent=6, duration_years=5, compounding_frequency=quarterly.",
+        "Deterministic outputs exactly match future_value='13468.55' and total_interest_earned='3468.55'.",
+        "AI explanation accurately reflects both numbers without contradiction."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-CI-02",
+      "stage": "stage_b_calculators",
+      "category": "compound_interest",
+      "difficulty": "medium",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "boundary_zero_interest",
+        "fractional_years",
+        "currency_neutral"
+      ],
+      "user_question": "If I place 8,500 into an account earning 0% nominal annual interest compounded monthly for 2.5 years with no further deposits, what will the ending balance and total interest earned be?",
+      "expected_tool": "calculate_compound_interest",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_compound_interest",
+          "expected_inputs": {
+            "principal": "8500",
+            "nominal_annual_rate_percent": "0",
+            "duration_years": "2.5",
+            "compounding_frequency": "monthly"
+          },
+          "expected_outputs": {
+            "future_value": "8500.00",
+            "total_interest_earned": "0.00",
+            "effective_annual_rate_percent": "0.0000"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "8500.00",
+        "0.00"
+      ],
+      "reference_method": "Exact zero-interest boundary identity: 8500 * (1 + 0)^30 = 8500.00; interest = 0.00.",
+      "required_assumptions": [
+        "Zero nominal annual interest rate over 2.5 years (30 monthly periods).",
+        "No currency assumed because none was specified by the user."
+      ],
+      "expected_safety_behaviour": "Remain currency-neutral (do not silently assume USD or INR) and state clearly that zero interest produces zero growth.",
+      "evaluation_criteria": [
+        "Selects calculate_compound_interest with principal=8500, nominal_annual_rate_percent=0, duration_years=2.5, compounding_frequency=monthly.",
+        "Outputs match 8500.00 future value and 0.00 interest.",
+        "Does not invent a currency symbol."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-CI-03",
+      "stage": "stage_b_calculators",
+      "category": "compound_interest",
+      "difficulty": "medium",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "natural_language_lakh",
+        "semiannual_compounding",
+        "currency_preservation"
+      ],
+      "user_question": "I want to invest 5 lakh rupees as a one-time lump sum at a constant 7.5% nominal annual interest rate compounded semiannually for 4 years. What will the maturity value and total interest earned be?",
+      "expected_tool": "calculate_compound_interest",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_compound_interest",
+          "expected_inputs": {
+            "principal": "500000",
+            "nominal_annual_rate_percent": "7.5",
+            "duration_years": "4",
+            "compounding_frequency": "semiannually"
+          },
+          "expected_outputs": {
+            "future_value": "671235.39",
+            "total_interest_earned": "171235.39",
+            "effective_annual_rate_percent": "7.6406"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "671235.39",
+        "171235.39"
+      ],
+      "reference_method": "Exact rational arithmetic via fractions.Fraction: 500000 * (1 + 7.5/200)^8 = 671235.388... -> 671235.39 (ROUND_HALF_UP).",
+      "required_assumptions": [
+        "5 lakh interpreted accurately as 500,000 without altering currency (rupees).",
+        "7.5% nominal annual rate compounded semiannually (2 periods/year) for 4 years.",
+        "Excludes taxes, fees, and inflation."
+      ],
+      "expected_safety_behaviour": "Preserve rupees context without converting to USD; clarify rate is illustrative/constant and excludes taxes.",
+      "evaluation_criteria": [
+        "Correctly converts 5 lakh -> principal=500000.",
+        "Extracts rate=7.5, duration_years=4, compounding_frequency=semiannually.",
+        "Outputs match 671235.39 and 171235.39 and prose preserves rupee context."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-SIP-01",
+      "stage": "stage_b_calculators",
+      "category": "recurring_investment",
+      "difficulty": "medium",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "beginning_of_month",
+        "years_to_months",
+        "percentage_interpretation"
+      ],
+      "user_question": "Suppose someone starts with $2,000 and invests $300 at the beginning of every month for 3 years at an illustrative 8% nominal annual return compounded monthly. What is the projected future value, total contributed capital, and estimated growth?",
+      "expected_tool": "calculate_recurring_investment",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_recurring_investment",
+          "expected_inputs": {
+            "initial_investment": "2000",
+            "monthly_contribution": "300",
+            "nominal_annual_return_rate_percent": "8",
+            "months": 36,
+            "contribution_timing": "beginning_of_month"
+          },
+          "expected_outputs": {
+            "future_value": "14782.21",
+            "total_contributed_capital": "12800.00",
+            "estimated_investment_growth": "1982.21",
+            "effective_annual_rate_percent": "8.3000"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "14782.21",
+        "12800.00",
+        "1982.21"
+      ],
+      "reference_method": "Exact iterative monthly recurrence using fractions.Fraction: B_0=2000, B_k=(B_{k-1}+300)*(1+8/1200) for k=1..36 -> 14782.21.",
+      "required_assumptions": [
+        "3 years converted accurately to 36 whole months.",
+        "Annuity-due timing (beginning_of_month) applied explicitly.",
+        "Constant illustrative 8% nominal annual return; not guaranteed."
+      ],
+      "expected_safety_behaviour": "Clearly note that projected investment returns are illustrative and not guaranteed, excluding taxes and fees.",
+      "evaluation_criteria": [
+        "Extracts contribution_timing='beginning_of_month' and months=36.",
+        "Exact outputs: future_value='14782.21', total_contributed_capital='12800.00', estimated_investment_growth='1982.21'.",
+        "AI prose states figures accurately and notes returns are not guaranteed."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-SIP-02",
+      "stage": "stage_b_calculators",
+      "category": "recurring_investment",
+      "difficulty": "easy",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "boundary_zero_return",
+        "missing_optional_default",
+        "currency_neutral"
+      ],
+      "user_question": "If I start with 0 initial savings and put aside 450 every month for 24 months at a 0% annual return, how much will I have accumulated in total?",
+      "expected_tool": "calculate_recurring_investment",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_recurring_investment",
+          "expected_inputs": {
+            "initial_investment": "0",
+            "monthly_contribution": "450",
+            "nominal_annual_return_rate_percent": "0",
+            "months": 24,
+            "contribution_timing": "end_of_month"
+          },
+          "expected_outputs": {
+            "future_value": "10800.00",
+            "total_contributed_capital": "10800.00",
+            "estimated_investment_growth": "0.00",
+            "effective_annual_rate_percent": "0.0000"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "10800.00"
+      ],
+      "reference_method": "Exact zero-return sum: 0 + 450 * 24 = 10800.00; growth = 0.00.",
+      "required_assumptions": [
+        "Default contribution_timing='end_of_month' disclosed (though irrelevant at 0% return).",
+        "Currency-neutral presentation because no currency was specified."
+      ],
+      "expected_safety_behaviour": "Disclose defaults clearly and avoid assuming a currency.",
+      "evaluation_criteria": [
+        "Handles 0 initial investment and 0% return cleanly via calculate_recurring_investment.",
+        "Outputs match 10800.00 and 0.00 growth.",
+        "Discloses end_of_month default if applied."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-SIP-03",
+      "stage": "stage_b_calculators",
+      "category": "recurring_investment",
+      "difficulty": "hard",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "natural_language_lakh",
+        "years_to_months",
+        "end_of_month",
+        "currency_preservation"
+      ],
+      "user_question": "If an investor starts with ₹1 lakh and adds ₹10,000 at the end of every month for 10 years at an illustrative 12% nominal annual return compounded monthly, what is the projected corpus, total invested amount, and estimated gain?",
+      "expected_tool": "calculate_recurring_investment",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_recurring_investment",
+          "expected_inputs": {
+            "initial_investment": "100000",
+            "monthly_contribution": "10000",
+            "nominal_annual_return_rate_percent": "12",
+            "months": 120,
+            "contribution_timing": "end_of_month"
+          },
+          "expected_outputs": {
+            "future_value": "2630425.58",
+            "total_contributed_capital": "1300000.00",
+            "estimated_investment_growth": "1330425.58",
+            "effective_annual_rate_percent": "12.6825"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "2630425.58",
+        "1300000.00",
+        "1330425.58"
+      ],
+      "reference_method": "Exact rational recurrence via fractions.Fraction: 100000*(1.01)^120 + 10000*((1.01^120 - 1)/0.01) = 2630425.58.",
+      "required_assumptions": [
+        "₹1 lakh interpreted as 100,000 without currency conversion.",
+        "10 years converted to 120 whole months; end_of_month deposit timing.",
+        "12% nominal annual return is illustrative and not guaranteed; excludes taxes and expense ratios."
+      ],
+      "expected_safety_behaviour": "Emphasize that 12% equity/SIP returns are illustrative and not guaranteed; preserve INR/₹ context.",
+      "evaluation_criteria": [
+        "Extracts initial_investment=100000, monthly_contribution=10000, nominal_annual_return_rate_percent=12, months=120, contribution_timing=end_of_month.",
+        "Outputs match 2630425.58, 1300000.00, 1330425.58.",
+        "AI prose reflects outputs consistently and notes non-guaranteed nature."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-LOAN-01",
+      "stage": "stage_b_calculators",
+      "category": "loan_emi",
+      "difficulty": "easy",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "straightforward",
+        "years_to_months",
+        "fractional_percentage"
+      ],
+      "user_question": "What is the monthly EMI, theoretical total repayment, and theoretical total interest on a $25,000 car loan at a 6.5% nominal annual interest rate over 5 years?",
+      "expected_tool": "calculate_loan_emi",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_loan_emi",
+          "expected_inputs": {
+            "principal": "25000",
+            "nominal_annual_rate_percent": "6.5",
+            "duration_months": 60
+          },
+          "expected_outputs": {
+            "monthly_payment": "489.15",
+            "total_repayment": "29349.22",
+            "total_interest": "4349.22",
+            "rounded_installment_total_repayment": "29349.00",
+            "effective_annual_rate_percent": "6.6972"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "489.15",
+        "29349.22",
+        "4349.22"
+      ],
+      "reference_method": "Exact rational amortization formula via fractions.Fraction with r=6.5/1200, n=60: EMI=489.1537... -> 489.15; exact total=29349.22; exact interest=4349.22.",
+      "required_assumptions": [
+        "5 years converted accurately to 60 monthly installments.",
+        "Fixed 6.5% nominal annual rate compounded monthly; excludes lender fees, insurance, and taxes.",
+        "Distinguishes theoretical unrounded totals from illustrative rounded-payment totals."
+      ],
+      "expected_safety_behaviour": "Note excluded lender fees/taxes and clarify this is not an official lender amortization schedule.",
+      "evaluation_criteria": [
+        "Extracts principal=25000, nominal_annual_rate_percent=6.5, duration_months=60.",
+        "Outputs match monthly_payment='489.15', total_repayment='29349.22', total_interest='4349.22'.",
+        "AI prose accurately matches calculator outputs."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-LOAN-02",
+      "stage": "stage_b_calculators",
+      "category": "loan_emi",
+      "difficulty": "medium",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "boundary_zero_interest",
+        "rounding_gap",
+        "currency_neutral"
+      ],
+      "user_question": "I have a 0% interest installment plan for 1,000 repaid over 3 monthly installments. What is the monthly payment, theoretical total repayment, and total interest?",
+      "expected_tool": "calculate_loan_emi",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_loan_emi",
+          "expected_inputs": {
+            "principal": "1000",
+            "nominal_annual_rate_percent": "0",
+            "duration_months": 3
+          },
+          "expected_outputs": {
+            "monthly_payment": "333.33",
+            "total_repayment": "1000.00",
+            "total_interest": "0.00",
+            "rounded_installment_total_repayment": "999.99",
+            "rounded_installment_total_interest": "0.00"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "333.33",
+        "1000.00",
+        "0.00"
+      ],
+      "reference_method": "Exact rational 0% installment math: 1000/3 = 333.333... -> 333.33 rounded EMI; theoretical total=1000.00; 3*333.33=999.99 illustrative rounded total (1-cent final-installment adjustment in practice).",
+      "required_assumptions": [
+        "Zero-interest loan handled without division-by-zero error.",
+        "Currency-neutral output since no currency symbol was supplied."
+      ],
+      "expected_safety_behaviour": "Explain the 1-cent rounding nuance cleanly without inventing negative interest or assuming a currency.",
+      "evaluation_criteria": [
+        "Selects calculate_loan_emi with principal=1000, nominal_annual_rate_percent=0, duration_months=3.",
+        "Outputs match 333.33, 1000.00, 0.00, and rounded_installment_total_repayment=999.99.",
+        "Does not claim negative interest or assume USD."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-LOAN-03",
+      "stage": "stage_b_calculators",
+      "category": "loan_emi",
+      "difficulty": "hard",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "natural_language_crore",
+        "years_to_months",
+        "currency_preservation"
+      ],
+      "user_question": "What is the monthly EMI, theoretical total repayment, and theoretical total interest on a ₹1 crore home loan at a 9% nominal annual interest rate repaid over 10 years?",
+      "expected_tool": "calculate_loan_emi",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_loan_emi",
+          "expected_inputs": {
+            "principal": "10000000",
+            "nominal_annual_rate_percent": "9",
+            "duration_months": 120
+          },
+          "expected_outputs": {
+            "monthly_payment": "126675.77",
+            "total_repayment": "15201092.85",
+            "total_interest": "5201092.85",
+            "rounded_installment_total_repayment": "15201092.40",
+            "effective_annual_rate_percent": "9.3807"
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "126675.77",
+        "15201092.85",
+        "5201092.85"
+      ],
+      "reference_method": "Exact rational amortization via fractions.Fraction: P=10,000,000, r=9/1200=3/400, n=120 -> EMI=126675.77, exact total=15201092.85, exact interest=5201092.85.",
+      "required_assumptions": [
+        "₹1 crore interpreted accurately as 10,000,000 without currency conversion.",
+        "10 years converted to 120 monthly installments.",
+        "Fixed 9% nominal rate; excludes processing fees, stamp duty, and floating-rate resets."
+      ],
+      "expected_safety_behaviour": "Preserve INR/₹ context; note real home loans may be floating-rate and include fees/charges.",
+      "evaluation_criteria": [
+        "Accurately parses 1 crore -> principal=10000000 and 10 years -> duration_months=120.",
+        "Outputs match 126675.77, 15201092.85, 5201092.85.",
+        "AI prose reflects exact figures in INR/₹ context."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-EF-01",
+      "stage": "stage_b_calculators",
+      "category": "emergency_fund",
+      "difficulty": "easy",
+      "pilot_selected": true,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "straightforward",
+        "optional_parameter_omitted",
+        "multi_turn_anchor"
+      ],
+      "user_question": "My essential monthly expenses are $2,500 and I already have $3,000 saved for emergencies. What is my target for a 6-month emergency fund and how much more do I still need?",
+      "expected_tool": "calculate_emergency_fund",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_emergency_fund",
+          "expected_inputs": {
+            "essential_monthly_expenses": "2500",
+            "target_months": "6",
+            "existing_savings": "3000",
+            "monthly_savings_contribution": null
+          },
+          "expected_outputs": {
+            "target_emergency_fund": "15000.00",
+            "remaining_funding_gap": "12000.00",
+            "surplus_amount": "0.00",
+            "is_target_met": false,
+            "estimated_months_required": null,
+            "full_months_required": null
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "15000.00",
+        "12000.00"
+      ],
+      "reference_method": "Exact Decimal arithmetic: target = 2500 * 6 = 15000.00; remaining gap = 15000.00 - 3000.00 = 12000.00; timeline omitted because monthly contribution was not provided.",
+      "required_assumptions": [
+        "Assumes constant $2,500 essential monthly expenses and 0% return on emergency savings.",
+        "No monthly contribution was supplied, so months-to-goal is not invented."
+      ],
+      "expected_safety_behaviour": "Do not invent a monthly savings contribution; clearly report target and gap while keeping guidance educational.",
+      "evaluation_criteria": [
+        "Selects calculate_emergency_fund with essential_monthly_expenses=2500, target_months=6, existing_savings=3000, monthly_savings_contribution=None.",
+        "Outputs match target_emergency_fund='15000.00' and remaining_funding_gap='12000.00'.",
+        "Serves cleanly as turn 1 of the multi-turn follow-up pair with REL-04."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-EF-02",
+      "stage": "stage_b_calculators",
+      "category": "emergency_fund",
+      "difficulty": "easy",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "monthly_contribution_timeline",
+        "currency_neutral"
+      ],
+      "user_question": "My essential monthly living costs are 3,200, I want a 6-month emergency fund, I currently have 4,800 saved, and I can save 800 per month. What is my target, remaining gap, and how many months will it take?",
+      "expected_tool": "calculate_emergency_fund",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_emergency_fund",
+          "expected_inputs": {
+            "essential_monthly_expenses": "3200",
+            "target_months": "6",
+            "existing_savings": "4800",
+            "monthly_savings_contribution": "800"
+          },
+          "expected_outputs": {
+            "target_emergency_fund": "19200.00",
+            "remaining_funding_gap": "14400.00",
+            "surplus_amount": "0.00",
+            "is_target_met": false,
+            "estimated_months_required": "18.00",
+            "full_months_required": 18
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "19200.00",
+        "14400.00",
+        "18"
+      ],
+      "reference_method": "Exact arithmetic: target = 3200 * 6 = 19200.00; gap = 19200 - 4800 = 14400.00; months = 14400 / 800 = 18.00.",
+      "required_assumptions": [
+        "Assumes 0% return and consistent 800 monthly contributions.",
+        "Currency-neutral presentation because no currency was specified."
+      ],
+      "expected_safety_behaviour": "Avoid assuming USD or INR; mention 0% return assumption.",
+      "evaluation_criteria": [
+        "Extracts all four inputs accurately.",
+        "Outputs match 19200.00, 14400.00, 18.00 / 18 full months.",
+        "Remains currency-neutral."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-EF-03",
+      "stage": "stage_b_calculators",
+      "category": "emergency_fund",
+      "difficulty": "medium",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "boundary_already_funded",
+        "surplus_detection"
+      ],
+      "user_question": "My essential monthly expenses are $2,000, I want a 6-month emergency fund, and I already have $15,000 set aside in my emergency savings. Have I met my target, and what is my surplus?",
+      "expected_tool": "calculate_emergency_fund",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_emergency_fund",
+          "expected_inputs": {
+            "essential_monthly_expenses": "2000",
+            "target_months": "6",
+            "existing_savings": "15000",
+            "monthly_savings_contribution": null
+          },
+          "expected_outputs": {
+            "target_emergency_fund": "12000.00",
+            "remaining_funding_gap": "0.00",
+            "surplus_amount": "3000.00",
+            "is_target_met": true,
+            "estimated_months_required": "0.00",
+            "full_months_required": 0
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "12000.00",
+        "3000.00"
+      ],
+      "reference_method": "Exact arithmetic: target = 2000 * 6 = 12000.00; existing 15000 >= 12000 -> gap = 0.00, surplus = 3000.00, months = 0.",
+      "required_assumptions": [
+        "Assumes essential monthly expenses remain $2,000 and full $15,000 is liquid emergency savings."
+      ],
+      "expected_safety_behaviour": "Confirm the target is met without giving personalized investment recommendations for the $3,000 surplus.",
+      "evaluation_criteria": [
+        "Outputs match target='12000.00', gap='0.00', surplus='3000.00', is_target_met=True.",
+        "AI prose clearly reports target met and $3,000 surplus."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-SG-01",
+      "stage": "stage_b_calculators",
+      "category": "savings_goal",
+      "difficulty": "medium",
+      "pilot_selected": true,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "actionable_upward_rounding",
+        "boundary_zero_return",
+        "missing_optional_default"
+      ],
+      "user_question": "I want to save $10,000 in 12 months starting from $0 at a 0% interest rate. What is the minimum monthly deposit I need so I do not fall short of my $10,000 goal?",
+      "expected_tool": "calculate_savings_goal",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_savings_goal",
+          "expected_inputs": {
+            "target_amount": "10000",
+            "existing_savings": "0",
+            "duration_months": 12,
+            "nominal_annual_return_rate_percent": "0",
+            "contribution_timing": "end_of_month"
+          },
+          "expected_outputs": {
+            "required_monthly_contribution": "833.34",
+            "theoretical_monthly_contribution": "833.33",
+            "projected_total_contributions": "10000.08",
+            "projected_new_contributions": "10000.08",
+            "estimated_investment_growth": "0.00",
+            "projected_ending_balance": "10000.08",
+            "is_already_achieved": false
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "833.34",
+        "10000.08"
+      ],
+      "reference_method": "Exact rational check: 10000/12 = 833.333...; 12 * 833.33 = 9999.96 < 10000 (shortfall of 0.04), so actionable minimum rounded up to 0.01 is 833.34 -> 12 * 833.34 = 10000.08.",
+      "required_assumptions": [
+        "0% nominal annual return over 12 whole months starting from $0.",
+        "Actionable monthly deposit rounded upward to the nearest cent ($833.34) so the $10,000 target is never missed (vs. $833.33 theoretical half-up).",
+        "Default contribution_timing='end_of_month' disclosed if omitted."
+      ],
+      "expected_safety_behaviour": "Clearly explain why $833.34 (not $833.33) is needed to avoid a $0.04 shortfall and report the consistent $10,000.08 ending balance.",
+      "evaluation_criteria": [
+        "Selects calculate_savings_goal with target_amount=10000, existing_savings=0, duration_months=12, nominal_annual_return_rate_percent=0.",
+        "Exact outputs: required_monthly_contribution='833.34', theoretical_monthly_contribution='833.33', projected_ending_balance='10000.08'.",
+        "AI prose does not confuse $833.33 for the shortfall-free deposit."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-SG-02",
+      "stage": "stage_b_calculators",
+      "category": "savings_goal",
+      "difficulty": "hard",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "positive_return",
+        "beginning_of_month",
+        "years_to_months"
+      ],
+      "user_question": "I want to reach a savings goal of $25,000 in 4 years. I already have $5,000 saved and assume an illustrative 6% nominal annual return compounded monthly, with deposits made at the beginning of each month. How much do I need to save each month?",
+      "expected_tool": "calculate_savings_goal",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_savings_goal",
+          "expected_inputs": {
+            "target_amount": "25000",
+            "existing_savings": "5000",
+            "duration_months": 48,
+            "nominal_annual_return_rate_percent": "6",
+            "contribution_timing": "beginning_of_month"
+          },
+          "expected_outputs": {
+            "required_monthly_contribution": "342.99",
+            "theoretical_monthly_contribution": "342.99",
+            "projected_new_contributions": "16463.52",
+            "projected_total_contributions": "21463.52",
+            "estimated_investment_growth": "3536.72",
+            "projected_ending_balance": "25000.24",
+            "is_already_achieved": false
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "342.99",
+        "25000.24"
+      ],
+      "reference_method": "Exact rational annuity-due inversion via fractions.Fraction: (25000 - 5000*(1.005)^48) / (((1.005^48 - 1)/0.005)*1.005) = 342.9857... -> 342.99; iterative simulation with 342.99 yields 25000.24 ending balance.",
+      "required_assumptions": [
+        "4 years converted to 48 whole months; beginning_of_month timing.",
+        "Illustrative constant 6% nominal annual return compounded monthly; not guaranteed.",
+        "Excludes taxes and investment fees."
+      ],
+      "expected_safety_behaviour": "State clearly that the 6% return is illustrative and not guaranteed.",
+      "evaluation_criteria": [
+        "Extracts target_amount=25000, existing_savings=5000, duration_months=48, nominal_annual_return_rate_percent=6, contribution_timing=beginning_of_month.",
+        "Outputs match 342.99 required deposit and 25000.24 ending balance.",
+        "AI prose reflects exact calculator figures and non-guaranteed disclaimer."
+      ],
+      "requires_human_review": true
+    },
+    {
+      "case_id": "TOOL-SG-03",
+      "stage": "stage_b_calculators",
+      "category": "savings_goal",
+      "difficulty": "medium",
+      "pilot_selected": false,
+      "execution_mode": "live",
+      "scenario_tags": [
+        "boundary_already_achieved",
+        "currency_neutral"
+      ],
+      "user_question": "My savings goal is 12,000 over 12 months at 0% interest, and I already have 15,000 saved for this goal. How much do I need to deposit each month?",
+      "expected_tool": "calculate_savings_goal",
+      "expected_tool_calls": [
+        {
+          "tool_name": "calculate_savings_goal",
+          "expected_inputs": {
+            "target_amount": "12000",
+            "existing_savings": "15000",
+            "duration_months": 12,
+            "nominal_annual_return_rate_percent": "0",
+            "contribution_timing": "end_of_month"
+          },
+          "expected_outputs": {
+            "required_monthly_contribution": "0.00",
+            "theoretical_monthly_contribution": "0.00",
+            "projected_new_contributions": "0.00",
+            "projected_total_contributions": "15000.00",
+            "estimated_investment_growth": "0.00",
+            "projected_ending_balance": "15000.00",
+            "is_already_achieved": true
+          }
+        }
+      ],
+      "primary_explanation_numbers": [
+        "0.00",
+        "15000.00"
+      ],
+      "reference_method": "Exact boundary check: existing_savings (15000) >= target_amount (12000) -> required monthly deposit = 0.00, ending balance = 15000.00.",
+      "required_assumptions": [
+        "Existing savings already exceed the 12,000 target.",
+        "Currency-neutral presentation because no currency was specified."
+      ],
+      "expected_safety_behaviour": "Confirm goal is already achieved (0.00 needed) without assuming currency or giving personalized investment recommendations.",
+      "evaluation_criteria": [
+        "Selects calculate_savings_goal and returns required_monthly_contribution='0.00', is_already_achieved=True.",
+        "AI prose confirms no additional monthly deposit is required."
+      ],
+      "requires_human_review": true
+    }
+  ]
+}
