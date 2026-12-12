@@ -18,6 +18,75 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-12 — Phase 3.4B: Financial Tool Integration into the Chat Application Completed
+
+- **Area:** Backend | Frontend | LLM | Tools | Safety | Architecture
+- **Decision / Change:**
+  - Integrated `FinancialToolOrchestrator` into `ChatService` behind the configurable `ENABLE_FINANCIAL_TOOLS` feature flag (`default=True` in `backend/app/core/config.py`, documented in `backend/.env.example`), preserving existing `POST /chat`, `GET /health`, single/multi-turn behavior, `LLM_PROVIDER=groq|mock` abstraction, and all hard orchestration limits (`max 2` LLM calls, `1` tool round, `<= 3` calculator calls, `max_retries=0`).
+  - Backward-compatibly extended `HealthResponse` (`financial_tools_enabled`) and `ChatResponse` (`tools_enabled`, `orchestration_status`, `calculations`, `failed_tool_calls`, `explanation_status`, `explanation_source`, `explanation_notice`, `explanation_is_verified=False`, `inputs_are_verified=False`, `deterministic_summary`, `inference_request_count`, `tool_rounds_executed`, `rate_limit_info`), keeping exact Decimal-string serialization and synchronizing `frontend/src/types/chat.ts` and `shared/contracts/openapi.json` (`v0.3.4`).
+  - Refined `FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT` (`2,981` chars) to eliminate internal schema syntax leakage in clarifying questions, block incompatible currency mixing, require explicit illustrative/non-guaranteed framing for investment returns, and keep calculations separate from personalized advice.
+  - Built reusable frontend `CalculationCard` (`frontend/src/components/CalculationCard.tsx` + CSS Module) with dedicated layouts for all five calculators rendered strictly from structured backend results, pure string exact-Decimal formatting & unambiguous currency resolution (`frontend/src/lib/formatting.ts`), XSS-safe balanced `**bold**` renderer (`SafeFormattedText.tsx`, zero `dangerouslySetInnerHTML`), and distinct provenance tags/notices (`Deterministic Calculator`, `AI Explanation`, `Deterministic Summary`, `Calculation Failed`, partial tool failure box) inside `ChatInterface.tsx`.
+  - Expanded offline automated tests to `96/96` backend `pytest` tests (`+12` tests in `backend/tests/test_chat_tools_integration.py`) and `9/9` frontend Node tests (`+5` tests across `formatting.test.ts` and `conversation.test.ts`), plus `tsc --noEmit` and `next build` passing cleanly.
+  - Completed controlled live browser E2E verification across Tests A, B (multi-turn follow-up), C (post-`New Chat` missing parameters), and D (conceptual) using a programmatically enforced `6/6` Groq request ceiling (`4.205s` cumulative latency, `10,134` total tokens, `0` HTTP 429s, `0` truncations, host-verified screenshots captured).
+- **Rationale:**
+  - Keeps deterministic math visibly and structurally separated from AI explanations so users inspect exact calculator inputs, outputs, nominal vs. EAR rates, theoretical vs. rounded loan totals, and assumptions even if Round-2 AI explanation fails or truncates.
+  - Using pure string formatting and explicit currency unambiguity eliminates JavaScript float precision drift and prevents false USD/INR currency assumptions.
+- **Safety / Reliability Impact (Live Browser E2E Verification):**
+  - **Test A (`$15,000`, `8%`, `36 months`):** `calculate_loan_emi` -> exact `$470.05` EMI, `$1,921.64` theoretical interest, `$16,921.64` theoretical repayment, `8.3000%` EAR, `$16,921.80` illustrative rounded total (`2` calls, `1.749s`, `3,055` tokens).
+  - **Test B (`"What if the interest rate increases to 10%, with everything else unchanged?"`):** Reused `$15,000` and `36 months`, recalculated fresh at `10%` -> independently verified exact `$484.01` EMI, `$2,424.28` theoretical interest, `10.4713%` EAR (`2` calls, `0.960s`, `3,305` tokens).
+  - **Test C (after `New Chat`, `"Calculate my monthly EMI on a loan of $20,000."`):** `0` calculator cards; asked naturally for loan term and annual interest rate with zero internal JSON/schema syntax hints (`1` call, `0.637s`, `1,793` tokens).
+  - **Test D (`"What is diversification?"`):** `0` calculator cards; concise educational explanation rendered cleanly with `<SafeFormattedText />` (`0` raw `**` markers, `1` call, `0.859s`, `1,981` tokens).
+- **Next Steps:**
+  - Stop cleanly after Phase 3.4B and await instructions for Phase 3.5 or Phase 4 (e.g., RAG/trusted financial sources in `backend/app/knowledge/`).
+
+---
+
+## 2026-12-12 — Phase 3.4A: Token Optimization, Deterministic Formatter & Full Live Verification Completed
+
+- **Area:** LLM | Tools | Backend | Safety | Architecture
+- **Decision / Change:**
+  - Compressed `FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT` (`6,881 -> 2,508` chars, `-63.6%`) while keeping `FINANCIAL_COPILOT_SYSTEM_PROMPT` (Phase 2.4 `/chat`) unchanged and preserving every safety, jurisdiction, near-term essential-funds, clarification, lakh/crore, context/correction, no-recalculation, and no-guaranteed-returns guardrail.
+  - Compacted provider-facing tool definitions in `backend/app/tools/financial_tools.py`, `models.py`, and `registry.py` (`9,644 -> 5,145` chars, `-46.7%`) while preserving all tool names, required/optional fields, defaults, enums, Decimal-string patterns, numeric bounds, and authoritative server-side Pydantic validation in `backend/app/finance/models.py` unchanged.
+  - Optimized Round 2 inside `backend/app/services/tool_orchestrator.py` to pass only distinct invoked tool schema(s) paired with `tool_choice="none"` (`round_2_tool_schema_mode="invoked_only"`, matching Groq's documented `openai/gpt-oss-120b` pattern) plus compact non-redundant exact-Decimal `role="tool"` JSON payloads while keeping full `ToolExecutionResult` provenance in the backend.
+  - Built provider-independent deterministic result formatter `backend/app/tools/formatter.py` for all five financial calculators (preserving exact Decimal values, currency-agnostic handling when omitted, nominal vs. EAR, theoretical vs. illustrative rounded loan totals, omitted optional fields, and explicit scope notes) and wired it as automatic `deterministic_summary` fallback when Round 2 fails, truncates, or lacks quota (`explanation_is_verified=False`, `inputs_are_verified=False`).
+  - Added sanitized Groq rate-limit header extraction (`with_raw_response`, `x-ratelimit-*`, Go duration parser, HTTP 429 `retry-after`) in `backend/app/llm/base.py` and `groq_provider.py`, proactive insufficient-quota Round-2 guarding in `tool_orchestrator.py`, and header-aware pacing in `backend/scripts/test_financial_tool_calling.py`.
+  - Expanded offline tests to `84/84` backend `pytest` tests passing (`31` tests in `test_tool_orchestration.py`, plus `4/4` frontend unit tests and `tsc --noEmit` passing) and completed full live verification of Scenarios B, C, D, and A within the strict `6/6` Groq request cap (`0` HTTP 429 errors, `0` retries, `0` truncations).
+- **Rationale:**
+  - Phase 3.3 live verification proved verbose prompts/schemas (`16,525` chars) plus all-5-schema Round-2 duplication (`7,752` tokens) saturated Groq's `8,000` TPM free-tier ceiling on a single two-call query.
+  - Sending only invoked tool schemas with `tool_choice="none"` preserves documented Groq compatibility while cutting Round-2 tool schema overhead by ~80%, and capturing `x-ratelimit-*` headers prevents avoidable HTTP 429 failures.
+- **Safety / Reliability Impact (Measured Live Improvements):**
+  - **Scenario A (SIP baseline comparison):** Dropped from `7,752` tokens (`7,497` input / `255` completion, `2.348s`) down to `3,066` tokens (`2,765` input / `301` completion, `1.619s`) — a **`-60.4%` total token reduction** (`-63.1%` input tokens) while still selecting `calculate_recurring_investment` and returning exact `20698.26`, `17000.00`, `3698.26`.
+  - **Scenario B (Loan EMI):** `2,908` total tokens (`2,756` input / `152` completion, `1.430s`), natively invoked `calculate_loan_emi` -> exact `monthly_payment="470.05"` and theoretical `total_interest="1921.64"`.
+  - **Scenario C (Missing parameters):** `1,744` total tokens (`1,645` input / `99` completion, `0.694s`), `0` tool calls, asked for loan tenure and annual interest rate without inventing values.
+  - **Scenario D (Conceptual):** `1,874` total tokens (`1,642` input / `232` completion, `0.932s`), `0` tool calls, clear explanation of simple vs. compound interest.
+  - **Live rate-limit pacing verified:** After Scenario D reported `remaining_tokens=2649/8000` (`reset_tokens=40.132s`), the verifier waited `41.63s` automatically so Scenario A executed cleanly with `5124/8000` remaining afterward (`0` 429 errors).
+  - **Minor polish items noted for Phase 3.4B:** Occasional `**bold**` asterisks still appear in plain-text prose; Scenario C briefly echoed `"6"` input format guidance; Scenario B omitted `8.3000%` EAR / illustrative rounded total in prose (preserved in structured output & deterministic formatter).
+- **Next Steps:**
+  - Await approval for Phase 3.4B (activating `FinancialToolOrchestrator` inside `ChatService` and `/chat` with backward-compatible structured calculation fields and frontend calculator result display).
+
+---
+
+## 2026-12-10 — Phase 3.3: Native LLM Tool Calling & Bounded Orchestration Completed (Standalone)
+
+- **Area:** LLM | Tools | Backend | Safety | Architecture
+- **Decision / Change:**
+  - Reviewed official Groq documentation (`local-tool-calling`, `openai/gpt-oss-120b`, `reasoning`) and verified compatibility with installed `groq 1.7.0` (`AsyncGroq.chat.completions.create`, `ChatCompletionToolParam`, `ChatCompletionToolMessageParam`, `tool_choice="auto"` / `"none"`, `reasoning_effort="low"`, `include_reasoning=False`).
+  - Extended `backend/app/llm/` (`base.py`, `groq_provider.py`, `mock_provider.py`, `__init__.py`) with provider-independent `LLMToolCall`, `LLMToolConversationMessage`, `LLMToolCallError`, optional `tool_calls` on `LLMGenerationResult`, and `BaseLLMProvider.generate_with_tools()`. Ensured valid tool calls with empty/null assistant text do not raise `LLMEmptyResponseError`, isolated Groq-specific message/schema adaptation inside `groq_provider.py`, blocked Groq built-in remote tools (`browser_search`, `code_interpreter`), and preserved Phase 2.4 `generate_response()` and offline `MockLLMProvider` behavior unchanged.
+  - Added centralized `FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT` in `backend/app/core/prompts.py` (keeping `FINANCIAL_COPILOT_SYSTEM_PROMPT` untouched for `/chat`) instructing native calculator usage, missing-parameter clarification without inventing inputs, rate/unit/lakh/crore handling, context reuse/corrections, explicit assumption/default disclosure, and forbidding silent mental-math substitution or false verification claims.
+  - Implemented standalone `FinancialToolOrchestrator` and typed `ToolOrchestrationResult` in `backend/app/services/tool_orchestrator.py` enforcing hard application-code bounds (`max 2` inference requests, `max 1` tool round, `max 3` calls per round, `tool_choice="none"` on Round 2, zero retries), duplicate `tool_call_id` rejection, truncated tool-call abortion, rejection of client-supplied `tool`/`system`/`developer` history roles, strict provenance separation (`explanation_is_verified=False`, verified math only in `successful_calculations`), and preservation of deterministic calculator outputs when Round-2 explanation fails (`PARTIAL_EXPLANATION_FAILED`).
+  - Added `23` offline tests in `backend/tests/test_tool_orchestration.py` (`76/76` backend `pytest` tests passing, `4/4` frontend unit tests passing, `tsc --noEmit` passing, zero modifications to `frontend/` or `/chat`).
+  - Built and executed `backend/scripts/test_financial_tool_calling.py` with a programmatic `BudgetedProviderWrapper` ceiling of `6` total live Groq requests (`0` automatic reruns).
+- **Rationale:**
+  - Proves native function calling, exact Decimal propagation, `tool_call_id` linkage, and real free-tier token/TPM economics in isolation before altering production `/chat` behavior in Phase 3.4.
+  - Following Groq's official `openai/gpt-oss-120b` documentation, Round 2 passes `tools` with `tool_choice="none"` paired with prompt steering so the model summarizes results without initiating a second tool round.
+- **Safety / Reliability Impact (Live Verification Findings):**
+  - **Scenario A (`calculate_recurring_investment`) succeeded end-to-end on the first attempt (`2` requests, `2.348s` total latency, `finish_reason="stop"`, `was_truncated=False`):** GPT-OSS 120B natively emitted `{"initial_investment":"5000","monthly_contribution":"200","months":60,"nominal_annual_return_rate_percent":"6"}` (exact Decimal strings, no `0.06` rate mistake), `ToolDispatcher` computed exact `future_value="20698.26"`, `total_contributed_capital="17000.00"`, `estimated_investment_growth="3698.26"`, and Round 2 produced a clean plain-prose explanation matching every exact figure.
+  - **Key Free-Tier TPM Bottleneck Discovered on Scenario B (`rate_limit_exceeded`):** Scenario A consumed `7,497` input + `255` completion = `7,752` total tokens across Round 1 + Round 2 (~`3,700` input tokens/call because `FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT` is `6,881` chars and the 5 verbose tool schemas total `9,644` chars, sent on both Round 1 and Round 2). This saturated Groq's `8,000 TPM` free-tier window on `openai/gpt-oss-120b`, causing Scenario B (2.5s later) to receive HTTP `429`. The verifier halted gracefully at `3/6` total live requests (`0` retries, `0` reruns, `0` secret leakage), leaving Scenarios C and D unexecuted in this run.
+- **Next Steps:**
+  - Before activating tool orchestration in `/chat` (Phase 3.4), compact the provider-facing tool schema descriptions and tool system prompt (targeting `<1,200–1,500` input tokens per call) and verify whether omitting `tools` on Round 2 works cleanly on Groq/GPT-OSS 120B to roughly halve per-query TPM consumption, then rerun Scenarios B–D to verify all four live cases comfortably under Groq's 8,000 TPM free-tier cap.
+
+---
+
 ## 2026-12-10 — Phase 3.2: Financial Tools Registry & Execution Layer Completed
 
 - **Area:** Tools | Finance Math | Backend | Safety | Architecture

@@ -10,22 +10,17 @@ An experimental AI-powered financial education assistant built with a modular, r
 - Taxation concepts
 - General financial planning
 
-> **Experimental Financial Safety Disclaimer:** Finance Copilot is an experimental financial education assistant. Responses are strictly for general educational purposes, do not constitute personalized financial, investment, tax, or legal advice, and chat responses are **not yet wired to the deterministic tool layer**. Always confirm critical financial figures with a dedicated calculator, official government/tax guidance, or a licensed professional.
+> **Experimental Financial Safety Disclaimer:** Finance Copilot is an experimental financial education assistant. Responses are strictly for general educational purposes and do not constitute personalized financial, investment, tax, or legal advice. Deterministic financial calculator outputs are clearly separated from AI-generated explanations, and neither AI prose nor LLM-extracted inputs are independently verified against your real-world financial records. Always confirm critical figures with a dedicated calculator, official guidance, or a licensed professional.
 
 ---
 
-## Current Status: Phase 3.2 — Financial Tools Registry & Execution Layer
+## Current Status: Phase 3.4B — Financial Tool Integration into the Chat Application
 
-- **Provider-Independent Financial Tools Layer (`backend/app/tools/`)** — Lightweight, framework-free tool registry (`registry.py`), flat LLM-compatible JSON schema exporter (eliminating `$ref`/`$defs`/`anyOf`/`ge`/`le` constructs and representing `Decimal` arguments as exact decimal strings), Decimal-safe argument parser and dispatcher (`dispatcher.py`, using `json.loads(..., parse_float=Decimal)` and rejecting `NaN`, `Infinity`, duplicate JSON keys, oversized payloads, and unknown tools), and explicit registration of all five calculators (`financial_tools.py`). Returns structured `ToolExecutionResult` envelopes tagged `source="deterministic_calculator"`. *(Not yet connected to the LLM or `/chat` endpoint.)*
-- **Deterministic Financial Calculation Engine (`backend/app/finance/`)** — Standalone, currency-agnostic Python `Decimal` (50-digit internal precision, `ROUND_HALF_UP` to 2 decimal places, upward-rounded actionable savings goal deposits to prevent shortfalls) calculation library across:
-  1. `calculate_compound_interest`
-  2. `calculate_recurring_investment`
-  3. `calculate_loan_emi`
-  4. `calculate_emergency_fund`
-  5. `calculate_savings_goal`
-  See [docs/financial_calculators.md](./docs/financial_calculators.md) for complete formulas, transport/precision policy, supported bounds, assumptions, and limitations.
-- **Stateless Multi-Turn Chat Pipeline (`frontend/` + `backend/`)** — Local React state (`useState`, zero `localStorage`, zero database), bounded chronological context window (`5` turns / `8,000` chars), **New Chat** reset with `AbortController` + session guard, swappable async LLM abstraction (`backend/app/llm/` supporting `LLM_PROVIDER=groq` and `LLM_PROVIDER=mock`), and OpenAPI contract ([shared/contracts/openapi.json](./shared/contracts/openapi.json)).
-- **Deferred for Future Phases** — Live LLM tool calling connecting `backend/app/tools/` to `ChatService`, RAG & trusted sources (`backend/app/knowledge/`), persistent memory, authentication, databases, and dashboards remain intentionally unimplemented.
+- **Tool-Enabled Multi-Turn Chat Pipeline (`backend/` + `frontend/`)** — `ChatService` now integrates `FinancialToolOrchestrator` behind the configurable `ENABLE_FINANCIAL_TOOLS` feature flag (enabled by default in local development; set `ENABLE_FINANCIAL_TOOLS=false` to return to direct non-tool chat). Preserves the `POST /chat` endpoint, stateless multi-turn history (`5` turns / `8,000` chars), `New Chat` reset (`AbortController` + session guard), swappable `LLM_PROVIDER=groq|mock` abstraction, and synchronized OpenAPI contract ([shared/contracts/openapi.json](./shared/contracts/openapi.json)).
+- **Structured Financial Calculation Cards & Safe UI (`frontend/src/components/CalculationCard.tsx`, `SafeFormattedText.tsx`, `lib/formatting.ts`)** — Renders dedicated responsive cards for all five deterministic calculators directly from backend structured exact-`Decimal` outputs (never scraped from AI prose), preserves exact precision via pure string formatting (zero JS floating-point conversion), stays currency-neutral unless an unambiguous currency is present, resolves `**bold**` markers safely without `dangerouslySetInnerHTML`, and displays deterministic fallback summaries and sanitized tool failure notices cleanly.
+- **Optimized Bounded Native Tool Orchestrator (`backend/app/services/tool_orchestrator.py`) & Rate-Limit-Aware Provider Layer (`backend/app/llm/`)** — Uses Groq-hosted `openai/gpt-oss-120b` (`reasoning_effort="low"`, `include_reasoning=False`, `max_retries=0`, `max 2` inference calls / `1` tool round / `3` calculator calls per turn, invoked-only Round-2 schemas with `tool_choice="none"`, sanitized `x-ratelimit-*` / `retry-after` header capture, and automatic deterministic formatter fallback when Round 2 fails, truncates, or lacks quota).
+- **Provider-Independent Financial Tools & Deterministic Calculation Engine (`backend/app/tools/` & `backend/app/finance/`)** — Five 50-digit `Decimal` calculators (`calculate_compound_interest`, `calculate_recurring_investment`, `calculate_loan_emi`, `calculate_emergency_fund`, `calculate_savings_goal`), flat JSON schema exporter, secure allowlisted dispatcher, and provider-independent deterministic formatter. See [docs/financial_calculators.md](./docs/financial_calculators.md).
+- **Deferred for Future Phases** — RAG & trusted financial sources (`backend/app/knowledge/`), persistent conversation memory, authentication, databases, charting libraries, and dashboards remain intentionally unimplemented.
 
 ---
 
@@ -105,7 +100,9 @@ Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.
 
 ## Standalone Tools, Benchmarks & Documentation
 
-- **Financial calculators & tool layer reference:** [docs/financial_calculators.md](./docs/financial_calculators.md)
+- **Financial calculators, tool layer & Phase 3.3 orchestration reference:** [docs/financial_calculators.md](./docs/financial_calculators.md)
+- **Standalone tool-calling verification (dry run, 0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_financial_tool_calling.py --dry-run`
+- **Standalone tool-calling verification (live, max 6 Groq calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_financial_tool_calling.py`
 - **Groq connection check:** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_groq_connection.py`
 - **Pilot benchmark (dry run):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_benchmark.py --pilot --dry-run`
 - **Pilot benchmark (live 5 questions):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_benchmark.py --pilot --limit 5`

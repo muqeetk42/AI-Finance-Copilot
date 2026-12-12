@@ -107,3 +107,29 @@ test("shouldCommitAsyncResponse rejects stale in-flight replies after New Chat r
   // Late-arriving reply from session 0 must be discarded cleanly
   assert.equal(shouldCommitAsyncResponse(inFlightSessionId, activeSessionId), false);
 });
+
+test("buildContextHistoryPayload excludes failed calculation turns from outbound history", () => {
+  const messages: ConversationMessage[] = [
+    makeMessage("1", "user", "My loan is $15,000."),
+    makeMessage("2", "assistant", "Monthly payment is $470.05."),
+    makeMessage("3", "user", "Run broken calculation."),
+    {
+      ...makeMessage("4", "assistant", "Calculation failed."),
+      orchestrationStatus: "failed",
+      explanationStatus: "failed",
+    },
+  ];
+
+  const history = buildContextHistoryPayload(
+    messages,
+    "What if rate increases to 10%?",
+    5,
+    8000
+  );
+
+  assert.deepEqual(history, [
+    { role: "user", content: "My loan is $15,000." },
+    { role: "assistant", content: "Monthly payment is $470.05." },
+    { role: "user", content: "Run broken calculation." },
+  ]);
+});

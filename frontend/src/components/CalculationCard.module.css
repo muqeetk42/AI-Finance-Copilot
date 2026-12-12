@@ -1,0 +1,220 @@
+/* ============================================================================
+ * Scoped Component Styles — CalculationCard (Phase 3.4B)
+ * Clean, scannable financial data presentation visually distinct from AI prose.
+ * ============================================================================ */
+
+.card {
+  width: 100%;
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #0f766e;
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.65rem;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.cardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-bottom: 0.7rem;
+}
+
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sourceBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  border-radius: 999px;
+  background-color: #f0fdfa;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+}
+
+.currencyMeta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.primaryMetricBox {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  margin-bottom: 0.7rem;
+}
+
+.primaryLabel {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.primaryValue {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.primaryNote {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.secondaryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.75rem;
+}
+
+.metricItem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.metricLabel {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.metricValue {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.metricNote {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.sectionBlock {
+  padding-top: 0.6rem;
+  border-top: 1px solid #e2e8f0;
+  margin-bottom: 0.6rem;
+}
+
+.sectionHeadingRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+.sectionHeading {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.inputVerifyHint {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.inputsGrid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 0.35rem 0.75rem;
+}
+
+.inputPair {
+  display: flex;
+  flex-direction: column;
+}
+
+.inputTerm {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.inputDef {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.projectionNotice {
+  margin: 0 0 0.55rem 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 6px;
+  background-color: #fefce8;
+  border: 1px solid #fef08a;
+  color: #713f12;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.assumptionsDetails {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+.assumptionsSummary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.assumptionsList {
+  margin: 0.45rem 0 0.35rem 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.roundingNote {
+  margin: 0.25rem 0 0 0;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: 0.75rem 0.8rem;
+  }
+
+  .primaryValue {
+    font-size: 1.2rem;
+  }
+}

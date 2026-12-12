@@ -190,6 +190,99 @@
   border: 1px solid #fed7aa;
 }
 
+.fallbackTag {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: #f0fdfa;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+}
+
+.failedTag {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.calcCountTag {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  border-radius: 4px;
+  background-color: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.calculationCardsStack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.toolFailureBox {
+  width: 100%;
+  margin-bottom: 0.55rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.82rem;
+}
+
+.toolFailureTitle {
+  margin: 0 0 0.3rem 0;
+  font-weight: 700;
+}
+
+.toolFailureList {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.explanationNotice {
+  margin-bottom: 0.65rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  background-color: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.deterministicFallbackBlock {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 6px;
+  background-color: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+
+.deterministicFallbackLabel {
+  margin: 0 0 0.35rem 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #0f766e;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.deterministicFallbackBody {
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+  color: var(--text-primary);
+}
+
 .truncationNotice {
   margin-top: 0.75rem;
   padding: 0.55rem 0.75rem;

@@ -58,13 +58,17 @@ export function buildContextHistoryPayload(
   }
 
   // Step 1: Retain only completed, non-empty `user` and `assistant` messages.
-  // Incomplete (truncated) assistant turns are intentionally excluded from history.
+  // Incomplete (truncated) or failed turns are intentionally excluded from history.
   const eligibleMessages: ConversationHistoryItem[] = [];
   for (const message of existingMessages) {
     if (message.senderRole !== "user" && message.senderRole !== "assistant") {
       continue;
     }
-    if (message.wasTruncated === true) {
+    if (
+      message.wasTruncated === true ||
+      message.explanationStatus === "failed" ||
+      message.orchestrationStatus === "failed"
+    ) {
       continue;
     }
     const cleanedContent = message.content.trim();

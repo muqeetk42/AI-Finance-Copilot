@@ -1,21 +1,26 @@
 "use client";
 
 /**
- * Primary chat UI component for Finance Copilot (Phase 2.4).
+ * Primary chat UI component for Finance Copilot (Phase 3.4B).
  *
  * Architectural notes:
  * - Conversation history stays strictly in local React state (`useState`) — no
  *   localStorage, cookies, or database persistence is used.
- * - Sends a bounded, chronological slice of prior completed turns alongside each
- *   follow-up question (default: up to 5 previous turns and 8,000 total chars).
- * - Excludes errors, loading states, failed turns, and truncated responses from
- *   outbound conversation history.
- * - Includes a "New Chat" reset button backed by an AbortController and session
- *   counter so an in-flight response can never leak into a newly reset conversation.
+ * - Renders structured `CalculationCard` components directly from backend
+ *   `calculations` (exact Decimal strings, never scraped from AI prose), keeping
+ *   deterministic calculator results visually distinct from AI explanations.
+ * - Handles conceptual replies, missing-parameter clarifications, successful
+ *   calculations, deterministic fallbacks on Round-2 failures/truncation, partial
+ *   and total tool failures, and provider errors cleanly.
+ * - Renders inline `**bold**` markers safely via `<SafeFormattedText />` without
+ *   `dangerouslySetInnerHTML`.
+ * - Preserves "New Chat" reset with AbortController and session-ID race guard.
  */
 
 import React, { FormEvent, useEffect, useRef, useState } from "react";
 
+import CalculationCard from "@/components/CalculationCard";
+import SafeFormattedText from "@/components/SafeFormattedText";
 import { fetchBackendHealth, sendChatMessage } from "@/lib/api";
 import {
   buildContextHistoryPayload,
@@ -24,6 +29,7 @@ import {
   parsePositiveIntConfig,
   shouldCommitAsyncResponse,
 } from "@/lib/conversation";
+import { resolveUnambiguousCurrency } from "@/lib/formatting";
 import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
 import styles from "./ChatInterface.module.css";
 
@@ -96,13 +102,18 @@ export default function ChatInterface(): React.JSX.Element {
     feedBottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [conversationMessages, isSendingMessage]);
 
-  /** Compute concise header badge text and styling reflecting live AI vs. mock mode. */
+  /** Compute concise header badge text and styling reflecting live AI + tool mode. */
   function getHeaderBadgeInfo(): { label: string; isLiveAi: boolean } {
     if (!backendHealth) {
       return { label: "Experimental AI · Educational", isLiveAi: true };
     }
     if (backendHealth.llm_connected) {
-      return { label: "Experimental AI · Live", isLiveAi: true };
+      return {
+        label: backendHealth.financial_tools_enabled
+          ? "Experimental AI · Live + Calculators"
+          : "Experimental AI · Live",
+        isLiveAi: true,
+      };
     }
     if (backendHealth.llm_provider === "mock") {
       return { label: "Offline Mock Mode", isLiveAi: false };
@@ -115,10 +126,8 @@ export default function ChatInterface(): React.JSX.Element {
    * so its eventual response or abort error can never appear in the fresh session.
    */
   function handleNewChat(): void {
-    // Advance the session token first so any resolving promise sees a mismatch.
     conversationSessionIdRef.current += 1;
 
-    // Cancel any active HTTP fetch so the browser drops the stale response cleanly.
     if (activeAbortControllerRef.current) {
       activeAbortControllerRef.current.abort();
       activeAbortControllerRef.current = null;
@@ -153,7 +162,15 @@ export default function ChatInterface(): React.JSX.Element {
       MAX_CONTEXT_CHARS
     );
 
-    // Clear prior errors and snapshot the current session ID before awaiting I/O.
+    // Resolve unambiguous currency from the user's messages (never assuming USD/INR).
+    const priorUserTexts = conversationMessages
+      .filter((msg) => msg.senderRole === "user")
+      .map((msg) => msg.content);
+    const resolvedDisplayCurrency = resolveUnambiguousCurrency(
+      trimmedInput,
+      priorUserTexts
+    );
+
     setRequestErrorMessage(null);
     const requestSessionId = conversationSessionIdRef.current;
     const requestAbortController = new AbortController();
@@ -199,6 +216,15 @@ export default function ChatInterface(): React.JSX.Element {
         modelName: backendResponse.model,
         wasTruncated: Boolean(backendResponse.was_truncated),
         truncationNotice: backendResponse.truncation_notice,
+        orchestrationStatus: backendResponse.orchestration_status,
+        explanationStatus: backendResponse.explanation_status,
+        explanationSource: backendResponse.explanation_source,
+        explanationNotice: backendResponse.explanation_notice,
+        deterministicSummary: backendResponse.deterministic_summary,
+        calculations: backendResponse.calculations ?? [],
+        failedToolCalls: backendResponse.failed_tool_calls ?? [],
+        displayCurrency: resolvedDisplayCurrency,
+        inferenceRequestCount: backendResponse.inference_request_count,
         createdAtIso: backendResponse.timestamp,
       };
 
@@ -211,7 +237,6 @@ export default function ChatInterface(): React.JSX.Element {
         setActiveDisclaimer(backendResponse.disclaimer);
       }
     } catch (caughtError: unknown) {
-      // Ignore stale or intentionally aborted requests after a "New Chat" reset.
       if (
         !shouldCommitAsyncResponse(
           requestSessionId,
@@ -267,8 +292,8 @@ export default function ChatInterface(): React.JSX.Element {
           <div className={styles.brandGroup}>
             <h1 className={styles.productTitle}>Finance Copilot</h1>
             <p className={styles.subtitle}>
-              Experimental financial education assistant · calculations are not
-              independently verified
+              Experimental financial education assistant · deterministic
+              calculators separated from AI explanations
             </p>
           </div>
           <div className={styles.headerActions}>
@@ -305,16 +330,27 @@ export default function ChatInterface(): React.JSX.Element {
                 Welcome to Finance Copilot
               </p>
               <p className={styles.emptyStateDescription}>
-                Ask an educational question about budgeting, savings, loans,
-                investing, taxation concepts, or retirement planning—and feel
-                free to ask follow-up questions in this conversation. This is an
-                experimental AI assistant; numerical estimates are illustrative
-                and not independently verified.
+                Ask an educational question or calculate compound interest,
+                recurring investments (SIP), loan EMI, emergency fund targets,
+                or monthly savings goals—and feel free to ask follow-up
+                questions to adjust assumptions. Deterministic calculator
+                results are displayed separately from AI explanations.
               </p>
             </div>
           ) : (
             conversationMessages.map((messageItem) => {
               const isUser = messageItem.senderRole === "user";
+              const calculations = messageItem.calculations ?? [];
+              const failedToolCalls = messageItem.failedToolCalls ?? [];
+              const isDeterministicFallback =
+                messageItem.explanationStatus === "deterministic_fallback";
+              const isFailedTurn = messageItem.explanationStatus === "failed";
+              const isAiExplanation =
+                !isUser &&
+                messageItem.isMockResponse === false &&
+                !isDeterministicFallback &&
+                !isFailedTurn;
+
               return (
                 <div
                   key={messageItem.id}
@@ -327,19 +363,95 @@ export default function ChatInterface(): React.JSX.Element {
                     {!isUser && messageItem.isMockResponse === true && (
                       <span className={styles.mockTag}>Mock Response</span>
                     )}
-                    {!isUser && messageItem.isMockResponse === false && (
-                      <span className={styles.aiTag}>AI Response</span>
+                    {isAiExplanation && (
+                      <span className={styles.aiTag}>AI Explanation</span>
+                    )}
+                    {!isUser && isDeterministicFallback && (
+                      <span className={styles.fallbackTag}>
+                        Deterministic Summary
+                      </span>
+                    )}
+                    {!isUser && isFailedTurn && (
+                      <span className={styles.failedTag}>
+                        Calculation Failed
+                      </span>
+                    )}
+                    {!isUser && calculations.length > 0 && (
+                      <span className={styles.calcCountTag}>
+                        {calculations.length === 1
+                          ? "1 Calculator Result"
+                          : `${calculations.length} Calculator Results`}
+                      </span>
                     )}
                     {!isUser && messageItem.wasTruncated && (
                       <span className={styles.truncatedTag}>Truncated</span>
                     )}
                   </div>
+
+                  {/* Structured Deterministic Financial Calculation Card(s) */}
+                  {!isUser && calculations.length > 0 && (
+                    <div className={styles.calculationCardsStack}>
+                      {calculations.map((calcItem) => (
+                        <CalculationCard
+                          key={calcItem.tool_call_id}
+                          calculation={calcItem}
+                          currency={messageItem.displayCurrency ?? null}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Partial or Complete Tool Failure Details */}
+                  {!isUser && failedToolCalls.length > 0 && (
+                    <div className={styles.toolFailureBox} role="note">
+                      <p className={styles.toolFailureTitle}>
+                        Calculator issue ({failedToolCalls.length})
+                      </p>
+                      <ul className={styles.toolFailureList}>
+                        {failedToolCalls.map((failedItem) => (
+                          <li key={failedItem.tool_call_id}>
+                            <strong>{failedItem.tool_name}:</strong>{" "}
+                            {failedItem.error?.message ||
+                              "Calculation could not be completed."}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Assistant Explanation, Deterministic Fallback, or Failure Notice */}
                   <div
                     className={`${styles.messageBubble} ${
                       isUser ? styles.userBubble : styles.assistantBubble
                     }`}
                   >
-                    {messageItem.content}
+                    {!isUser && messageItem.explanationNotice && (
+                      <div className={styles.explanationNotice} role="note">
+                        {messageItem.explanationNotice}
+                      </div>
+                    )}
+
+                    {isUser ? (
+                      messageItem.content
+                    ) : (
+                      <SafeFormattedText text={messageItem.content} />
+                    )}
+
+                    {/* Show deterministic fallback summary beneath a truncated AI reply */}
+                    {!isUser &&
+                      !isDeterministicFallback &&
+                      messageItem.wasTruncated &&
+                      messageItem.deterministicSummary && (
+                        <div className={styles.deterministicFallbackBlock}>
+                          <p className={styles.deterministicFallbackLabel}>
+                            Complete Deterministic Calculator Summary (No AI)
+                          </p>
+                          <div className={styles.deterministicFallbackBody}>
+                            {messageItem.deterministicSummary}
+                          </div>
+                        </div>
+                      )}
+
                     {!isUser && messageItem.wasTruncated && (
                       <div className={styles.truncationNotice} role="note">
                         {messageItem.truncationNotice ||
@@ -355,7 +467,7 @@ export default function ChatInterface(): React.JSX.Element {
           {/* Explicit Loading State */}
           {isSendingMessage && (
             <div className={styles.loadingBubble} role="status">
-              Generating educational response…
+              Computing &amp; generating educational response…
             </div>
           )}
 

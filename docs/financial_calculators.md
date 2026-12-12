@@ -1,6 +1,6 @@
-# Deterministic Financial Calculation Engine & Tool Layer Reference (Phases 3.1 – 3.2)
+# Deterministic Financial Calculation Engine, Tool Layer & Chat Integration Reference (Phases 3.1 – 3.4B)
 
-This document specifies the mathematical formulas, validated input bounds, outputs, assumptions, rounding conventions, transport serialization standards, and intentional limitations of the standalone calculation engine (`backend/app/finance/`) and its provider-independent tool execution layer (`backend/app/tools/`).
+This document specifies the mathematical formulas, validated input bounds, outputs, assumptions, rounding conventions, transport serialization standards, deterministic formatting, Phase 3.3–3.4B native LLM tool-calling orchestration and `/chat` UI integration, and intentional limitations across `backend/app/finance/`, `backend/app/tools/`, `backend/app/llm/`, `backend/app/services/`, and `frontend/src/`.
 
 ---
 
@@ -137,3 +137,71 @@ This document specifies the mathematical formulas, validated input bounds, outpu
   * `contribution_timing`: `end_of_month` *(default)* or `beginning_of_month`
 * **Outputs (`SavingsGoalResult`):** `required_monthly_contribution` *(actionable minimum)*, `theoretical_monthly_contribution` *(half-up exact)*, `projected_total_contributions`, `projected_new_contributions`, `estimated_investment_growth`, `projected_ending_balance`, `is_already_achieved`, `target_amount`, `existing_savings`, `duration_months`, `nominal_annual_return_rate_percent`, `effective_annual_rate_percent`, `contribution_timing`, `assumptions`, `rounding_convention`.
 * **Assumptions & Limitations:** Monthly compounding at a constant nominal return rate; projected growth is illustrative and never guaranteed; excludes taxes, fees, inflation, and return volatility.
+
+---
+
+## Phase 3.3: Native LLM Tool Calling & Bounded Orchestration (`backend/app/services/tool_orchestrator.py`)
+
+### 1. Native Function-Calling Workflow
+
+`FinancialToolOrchestrator` connects our swappable `BaseLLMProvider` (`backend/app/llm/`) to the five deterministic calculators through native Groq/OpenAI function calling (never JSON-in-text imitation and never external orchestration frameworks):
+
+1. **Input & Context Validation:** Validates the user message (`1–2,000` chars) and trims prior conversation history (`5` turns / `8,000` chars, chronological order, latest-prompt deduplication). Strictly accepts only `user` and `assistant` history roles; client-supplied `system`, `developer`, `tool`, or `function` roles are rejected immediately before any inference call.
+2. **Round 1 Inference (`tool_choice="auto"`):** Sends the backend-authoritative `FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT`, validated conversation context, and all five exported JSON function-tool schemas to `provider.generate_with_tools(...)`.
+3. **Direct Answer Branch:** If the model emits zero tool calls, orchestration completes in **1 inference request** (`status="completed_direct"`, `successful_calculations=[]`, `has_successful_calculation=False`).
+4. **Validated Local Dispatch:** If the model emits native `tool_calls`, the orchestrator verifies:
+   * Round 1 was not truncated (`finish_reason != "length"`).
+   * Requested tool count is within the hard ceiling (`<= 3`).
+   * Every `tool_call_id` is unique (no duplicates).
+   * Each call is dispatched exclusively through `ToolDispatcher.dispatch(tool_name, raw_arguments_json)` preserving exact `Decimal` strings end-to-end.
+   * If **all** dispatched calls fail (unknown tool, malformed JSON, missing/invalid parameters, or calculator failure), orchestration halts immediately (`status="failed"`) without running Round 2 so the LLM can never silently substitute mental arithmetic.
+5. **Round 2 Final Explanation (`tool_choice="none"`):** If at least one calculator succeeds, the orchestrator appends the assistant tool-call turn plus exact `tool_call_id`-linked `role="tool"` JSON result messages and sends one final inference call with `tool_choice="none"` to explain the deterministic results concisely in plain prose (`status="completed_with_tools"`).
+6. **Preservation on Explanation Failure:** If Round 2 fails (rate limit, timeout, network error, `tool_use_failed`, or unexpected additional tool calls), `ToolOrchestrationResult` returns `status="partial_explanation_failed"`, **preserving** `successful_calculations`, `validated_tool_inputs`, `assumptions`, and `rounding_conventions` while reporting the sanitized Round-2 error explicitly.
+
+### 2. Hard Application-Code Orchestration Limits
+
+| Guardrail | Hard Limit | Enforced Where |
+| --- | --- | --- |
+| Inference requests per user query | `2` (`HARD_MAX_INFERENCE_REQUESTS`) | `FinancialToolOrchestrator.__init__` & `run()` |
+| Tool execution rounds per query | `1` (`HARD_MAX_TOOL_ROUNDS`) | `FinancialToolOrchestrator.__init__` & `run()` |
+| Calculator calls per tool round | `3` (`HARD_MAX_TOOL_CALLS_PER_ROUND`) | `FinancialToolOrchestrator.__init__` & `run()` |
+| Automatic SDK retries | `0` (`max_retries=0`) | `GroqLLMProvider` |
+| Reasoning exposure | `reasoning_effort="low"`, `include_reasoning=False` | `GroqLLMProvider` |
+| Live verifier total request budget | `6` across all scenarios | `BudgetedProviderWrapper` (`test_financial_tool_calling.py`) |
+
+### 3. Provider-Specific Compatibility Decisions (Groq `groq 1.7.0` + `openai/gpt-oss-120b`)
+
+* **SDK & Reasoning Compatibility:** `include_reasoning=False` and `reasoning_effort="low"` work cleanly alongside native `tools` on `openai/gpt-oss-120b`; `reasoning_format` is never passed (mutually exclusive with `include_reasoning`, and `"raw"` returns HTTP 400 when tool calling is enabled).
+* **Built-In Remote Tools Blocked:** `GroqLLMProvider._adapt_tool_schemas_for_groq()` enforces `type == "function"` exclusively and rejects Groq built-in tools (`browser_search`, `code_interpreter`, or remote tools).
+* **Tool Result Wire Format:** Matches `groq 1.7.0`'s `ChatCompletionToolMessageParam` (`{"role": "tool", "tool_call_id": "...", "content": "..."}`), embedding `tool_name`, `status`, `source`, `validated_inputs`, `result`, `assumptions`, and `rounding_convention` inside the JSON `content` string.
+* **Non-Strict Schema Compatibility:** Exported flat JSON Schemas (including `"pattern"` on Decimal strings and `"additionalProperties": false`, without injecting `"strict": true`) were accepted cleanly by Groq in live verification on `openai/gpt-oss-120b`.
+* **Disabling Round-2 Tool Calls:** Passes `tools` with `tool_choice="none"` per Groq's official `openai/gpt-oss-120b` documentation, reinforced by explicit system-prompt instructions and a code-level guard rejecting unexpected Round-2 tool calls.
+* **Empty Assistant Content with Valid Tool Calls:** Handled explicitly inside `GroqLLMProvider._execute_groq_completion()` so `content=None` / `""` accompanied by valid `tool_calls` never triggers `LLMEmptyResponseError`.
+
+### 4. Phase 3.4A Token Optimization, Rate-Limit Awareness & Deterministic Formatter
+
+* **Prompt & Schema Compaction:**
+  * `FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT`: `6,881 -> 2,508` chars (`-63.6%`), preserving all safety, jurisdiction, near-term essential-funds, clarification, context/correction, unit, and no-recalculation rules.
+  * Five exported function-tool schemas: `9,644 -> 5,145` chars (`-46.7%`) via concise tool and field descriptions while keeping `backend/app/finance/models.py` validation, required fields, defaults, enums, regex patterns, and numeric constraints authoritative.
+* **Round-2 Invoked-Only Optimization:** Round 2 sends ONLY the distinct invoked tool schema(s) paired with `tool_choice="none"` (documented Groq-compatible mode on `openai/gpt-oss-120b`) plus compact non-redundant exact-Decimal `role="tool"` JSON payloads while preserving full `ToolExecutionResult` structures in the backend.
+* **Verified Live Before-vs-After Token Reduction (`openai/gpt-oss-120b`, Groq Free Tier):**
+  * **Scenario A (SIP, 2 requests):** `7,752` tokens (`7,497` in / `255` out, `2.348s`) -> **`3,066` tokens** (`2,765` in / `301` out, `1.619s`) — **`-60.4%` total tokens** (`-63.1%` input).
+  * **Scenario B (Loan EMI, 2 requests):** **`2,908` tokens** (`2,756` in / `152` out, `1.430s`) -> exact `470.05` EMI and `1,921.64` theoretical interest.
+  * **Scenario C (Missing params, 1 request):** **`1,744` tokens** (`1,645` in / `99` out, `0.694s`) -> `0` tools called, asked for rate & term.
+  * **Scenario D (Conceptual, 1 request):** **`1,874` tokens** (`1,642` in / `232` out, `0.932s`) -> `0` tools called, concise explanation.
+* **Sanitized Rate-Limit Header Awareness:** `GroqLLMProvider` captures `x-ratelimit-limit-*`, `x-ratelimit-remaining-*`, `x-ratelimit-reset-*`, and `retry-after` via `AsyncGroq.with_raw_response` and HTTP `429` error responses. `FinancialToolOrchestrator` proactively skips Round 2 when remaining token/request quota is insufficient, and `test_financial_tool_calling.py` paces between scenarios using `x-ratelimit-reset-tokens`.
+* **Deterministic Result Formatter (`backend/app/tools/formatter.py`):** Provider-independent plain-text formatter covering all five calculators with exact Decimal preservation, currency-agnostic handling when omitted, nominal vs. EAR distinctions, theoretical vs. rounded loan totals, omitted optional field handling, and explicit non-AI scope notes. Automatically attached as `deterministic_summary` whenever a calculator succeeds but Round 2 fails, truncates, or is skipped due to quota.
+
+### 5. Security Boundaries & Known Limitations
+
+* **Security Boundaries:** Zero `eval`/`exec`/dynamic imports; strict `ToolRegistry` allowlist; client-supplied `tool`/`system`/`developer` roles rejected with HTTP `422`; raw provider exceptions, API keys, and internal `reasoning` tokens never exposed; deterministic calculator outputs always tagged `source="deterministic_calculator"` while AI prose carries `explanation_is_verified=False` and extracted inputs carry `inputs_are_verified=False`; frontend text rendering uses XSS-safe token parsing (`SafeFormattedText.tsx`, zero `dangerouslySetInnerHTML`).
+* **Phase 3.4B Live Chat Integration (`ChatService` + `CalculationCard`):**
+  * Controlled via `ENABLE_FINANCIAL_TOOLS=true` (default in local development; set `false` for non-tool Phase 2.4 direct mode).
+  * `POST /chat` returns backward-compatible structured fields (`calculations`, `failed_tool_calls`, `orchestration_status`, `explanation_status`, `explanation_source`, `explanation_notice`, `deterministic_summary`, `inference_request_count`, `tool_rounds_executed`, `rate_limit_info`) synchronized with `shared/contracts/openapi.json` (`v0.3.4`) and `frontend/src/types/chat.ts`.
+  * `CalculationCard.tsx` renders all numeric metrics strictly from structured exact-Decimal backend payloads (via pure string formatting in `frontend/src/lib/formatting.ts`), remaining currency-neutral unless an unambiguous single currency appears in the user's conversation.
+  * Round-1 upstream failures map to HTTP `429`/`502`/`503`/`504`; Round-2 failures after a successful calculation preserve `calculations` + `deterministic_summary` (`explanation_status="deterministic_fallback"`); total tool failures return structured `failed_tool_calls` with zero LLM arithmetic substitution.
+* **Known Limitations:**
+  * Multi-step dependent calculations requiring the output of Tool 1 as the input to Tool 2 are intentionally disallowed under the single-tool-round (`max_tool_rounds=1`) safety bound.
+  * Currency display on cards is inferred strictly from explicit user currency tokens (`$`, `₹`, `€`, `£`, `¥`, `USD`, `INR`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`); ambiguous or multi-currency prompts default safely to currency-neutral formatting.
+  * Uniform 2-decimal precision (`0.01`) applies across all calculators; zero-decimal (JPY/KRW) and three-decimal (BHD/KWD) currencies are not special-cased.
+  * Live market prices, current tax regulations, RAG knowledge retrieval, persistent storage, and authentication are deferred to subsequent phases.
