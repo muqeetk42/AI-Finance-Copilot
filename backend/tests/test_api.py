@@ -28,6 +28,7 @@ def _build_mock_settings(
     groq_model: str = "openai/gpt-oss-120b",
     max_history_turns: int = 5,
     max_context_chars: int = 8000,
+    enable_financial_tools: bool = False,
 ) -> ApplicationSettings:
     """Create an isolated ApplicationSettings instance for deterministic offline testing."""
     settings = ApplicationSettings()
@@ -36,6 +37,7 @@ def _build_mock_settings(
     settings.groq_model = groq_model
     settings.llm_max_history_turns = max_history_turns
     settings.llm_max_context_chars = max_context_chars
+    settings.enable_financial_tools = enable_financial_tools
     return settings
 
 

@@ -54,9 +54,10 @@ def create_application(
         title=active_settings.application_name,
         version=active_settings.application_version,
         description=(
-            "Phase 2.4 backend API for Finance Copilot. Supports stateless multi-turn "
-            "conversation context over a swappable open-weight LLM provider abstraction "
-            "(Groq or offline mock) with educational financial safety guardrails."
+            "Phase 3.4B backend API for Finance Copilot. Combines stateless multi-turn "
+            "conversation context, swappable open-weight LLM integration (Groq or offline "
+            "mock), and bounded native tool calling over five deterministic Python financial "
+            "calculators with structured Decimal outputs and deterministic fallback summaries."
         ),
         lifespan=application_lifespan,
     )

@@ -63,8 +63,8 @@ class ApplicationSettings:
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.2.4"
-        self.current_phase: str = "Phase 2.4 - Multi-Turn Conversation Context"
+        self.application_version: str = "0.3.4"
+        self.current_phase: str = "Phase 3.4B - Financial Tool Integration"
 
         # Server environment and local host defaults.
         self.environment_name: str = os.getenv("APP_ENV", "development").strip()
@@ -113,6 +113,12 @@ class ApplicationSettings:
         )
         self.llm_max_context_chars: int = _parse_int_env(
             "LLM_MAX_CONTEXT_CHARS", default_value=8000, minimum_value=500
+        )
+
+        # Feature flag enabling native deterministic financial calculators inside `/chat`.
+        # Enabled by default for local development; set ENABLE_FINANCIAL_TOOLS=false to disable.
+        self.enable_financial_tools: bool = _parse_boolean_env(
+            "ENABLE_FINANCIAL_TOOLS", default_value=True
         )
 
     @property

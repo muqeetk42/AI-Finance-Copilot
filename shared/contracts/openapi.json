@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 2.4 backend API for Finance Copilot. Supports stateless multi-turn conversation context over a swappable open-weight LLM provider abstraction (Groq or offline mock) with educational financial safety guardrails.",
-    "version": "0.2.4"
+    "description": "Phase 3.4B backend API for Finance Copilot. Combines stateless multi-turn conversation context, swappable open-weight LLM integration (Groq or offline mock), and bounded native tool calling over five deterministic Python financial calculators with structured Decimal outputs and deterministic fallback summaries.",
+    "version": "0.3.4"
   },
   "paths": {
     "/health": {
@@ -123,6 +123,97 @@
   },
   "components": {
     "schemas": {
+      "ChatCalculationItem": {
+        "properties": {
+          "tool_call_id": {
+            "type": "string",
+            "title": "Tool Call Id",
+            "description": "Exact provider tool_call_id linking this execution to the native tool call."
+          },
+          "tool_name": {
+            "type": "string",
+            "title": "Tool Name",
+            "description": "Registered calculator name (e.g., 'calculate_loan_emi')."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ToolExecutionStatus",
+            "description": "Execution status returned by ToolDispatcher ('success' or 'error')."
+          },
+          "source": {
+            "type": "string",
+            "const": "deterministic_calculator",
+            "title": "Source",
+            "description": "Explicit provenance marker separating deterministic math from AI prose.",
+            "default": "deterministic_calculator"
+          },
+          "validated_inputs": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validated Inputs",
+            "description": "Validated calculator input parameters with Decimal values as exact strings."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result",
+            "description": "Deterministic calculator outputs with Decimal values as exact strings."
+          },
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Assumptions",
+            "description": "Explicit mathematical and domain assumptions applied by the calculator."
+          },
+          "rounding_convention": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rounding Convention",
+            "description": "Documented internal precision and monetary rounding convention."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolErrorDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sanitized structured error details populated only when status == 'error'."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tool_call_id",
+          "tool_name",
+          "status"
+        ],
+        "title": "ChatCalculationItem",
+        "description": "Structured deterministic calculator execution record serialized with exact Decimal strings."
+      },
       "ChatRequest": {
         "properties": {
           "message": {
@@ -132,7 +223,7 @@
             "title": "Message",
             "description": "The latest user financial question (1 to 2,000 characters).",
             "examples": [
-              "Based on those expenses, what would a six-month emergency fund target be?"
+              "What is the monthly payment and theoretical total interest on a $15,000 loan at 8% for 36 months?"
             ]
           },
           "history": {
@@ -157,7 +248,7 @@
           "reply": {
             "type": "string",
             "title": "Reply",
-            "description": "Final assistant message text (never contains internal reasoning)."
+            "description": "Primary display text for the turn (AI explanation when available, deterministic formatter summary on Round-2 fallback, or sanitized notice on tool failure)."
           },
           "is_mock": {
             "type": "boolean",
@@ -235,7 +326,7 @@
               }
             ],
             "title": "Latency Seconds",
-            "description": "Round-trip provider generation time in seconds."
+            "description": "Aggregate round-trip LLM latency in seconds across inference calls."
           },
           "usage": {
             "anyOf": [
@@ -246,7 +337,7 @@
                 "type": "null"
               }
             ],
-            "description": "Token consumption breakdown for this completion."
+            "description": "Aggregate token consumption breakdown for this turn."
           },
           "context_messages_used": {
             "type": "integer",
@@ -254,6 +345,122 @@
             "title": "Context Messages Used",
             "description": "Number of prior conversation messages retained within the context window.",
             "default": 0
+          },
+          "tools_enabled": {
+            "type": "boolean",
+            "title": "Tools Enabled",
+            "description": "True when native financial tool orchestration was active for this request.",
+            "default": false
+          },
+          "orchestration_status": {
+            "type": "string",
+            "title": "Orchestration Status",
+            "description": "Lifecycle status of the turn ('completed_direct', 'completed_with_tools', 'partial_explanation_failed', 'failed', or 'tools_disabled').",
+            "default": "completed_direct"
+          },
+          "calculations": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCalculationItem"
+            },
+            "type": "array",
+            "title": "Calculations",
+            "description": "Successful deterministic calculator results (source='deterministic_calculator') with exact Decimal strings, strictly separated from AI prose."
+          },
+          "failed_tool_calls": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCalculationItem"
+            },
+            "type": "array",
+            "title": "Failed Tool Calls",
+            "description": "Sanitized structured records for any failed calculator calls in this turn."
+          },
+          "explanation_status": {
+            "type": "string",
+            "enum": [
+              "ai_generated",
+              "ai_truncated",
+              "deterministic_fallback",
+              "mock",
+              "failed"
+            ],
+            "title": "Explanation Status",
+            "description": "Provenance and completion status of the explanation text.",
+            "default": "ai_generated"
+          },
+          "explanation_source": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "deterministic_formatter",
+              "mock",
+              "none"
+            ],
+            "title": "Explanation Source",
+            "description": "Origin of the explanation text ('llm', 'deterministic_formatter', 'mock', or 'none').",
+            "default": "llm"
+          },
+          "explanation_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation Notice",
+            "description": "Optional user-facing notice for deterministic fallback, partial failures, or tool errors."
+          },
+          "explanation_is_verified": {
+            "type": "boolean",
+            "const": false,
+            "title": "Explanation Is Verified",
+            "description": "Always False: AI-generated prose is never marked verified merely because a calculator ran.",
+            "default": false
+          },
+          "inputs_are_verified": {
+            "type": "boolean",
+            "const": false,
+            "title": "Inputs Are Verified",
+            "description": "Always False: extracted inputs are schema-validated only, not independently verified.",
+            "default": false
+          },
+          "deterministic_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deterministic Summary",
+            "description": "Deterministic Python-formatted calculator summary attached when a calculator succeeded but the AI explanation failed, was truncated, or lacked quota."
+          },
+          "inference_request_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Inference Request Count",
+            "description": "Total number of LLM inference requests executed for this turn (capped at 2).",
+            "default": 1
+          },
+          "tool_rounds_executed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tool Rounds Executed",
+            "description": "Number of local calculator dispatch rounds executed (0 or 1).",
+            "default": 0
+          },
+          "rate_limit_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimitSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest sanitized provider rate-limit header snapshot when available."
           }
         },
         "type": "object",
@@ -263,7 +470,7 @@
           "timestamp"
         ],
         "title": "ChatResponse",
-        "description": "Structured response payload returned by `POST /chat`."
+        "description": "Structured, backward-compatible response payload returned by `POST /chat`."
       },
       "ConversationHistoryMessage": {
         "properties": {
@@ -290,7 +497,7 @@
           "content"
         ],
         "title": "ConversationHistoryMessage",
-        "description": "Single validated prior conversation message supplied by the frontend.\n\nStrictly accepts only `user` and `assistant` roles \u2014 client-supplied `system`,\n`developer`, and `tool` roles are rejected with HTTP 422 so clients can never\noverride the backend-controlled financial system prompt."
+        "description": "Single validated prior conversation message supplied by the frontend.\n\nStrictly accepts only `user` and `assistant` roles — client-supplied `system`,\n`developer`, `tool`, and `function` roles are rejected with HTTP 422 so clients\ncan never spoof calculator outputs or override the backend financial system prompt."
       },
       "ErrorResponse": {
         "properties": {
@@ -355,6 +562,12 @@
             ],
             "title": "Model",
             "description": "Configured model identifier served by the active provider."
+          },
+          "financial_tools_enabled": {
+            "type": "boolean",
+            "title": "Financial Tools Enabled",
+            "description": "True when native deterministic financial calculators are enabled for /chat.",
+            "default": true
           }
         },
         "type": "object",
@@ -365,33 +578,182 @@
         "title": "HealthResponse",
         "description": "Response payload returned by `GET /health` to confirm server readiness."
       },
+      "RateLimitSnapshot": {
+        "properties": {
+          "limit_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Requests"
+          },
+          "remaining_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Requests"
+          },
+          "limit_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Tokens"
+          },
+          "remaining_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Tokens"
+          },
+          "reset_requests": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Requests"
+          },
+          "reset_requests_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Requests Seconds"
+          },
+          "reset_tokens": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Tokens"
+          },
+          "reset_tokens_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Tokens Seconds"
+          },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RateLimitSnapshot",
+        "description": "Sanitized provider rate-limit header snapshot returned alongside orchestration results."
+      },
       "TokenUsageResponse": {
         "properties": {
           "input_tokens": {
             "type": "integer",
             "minimum": 0.0,
             "title": "Input Tokens",
-            "description": "Number of prompt/input tokens processed by the model.",
+            "description": "Aggregate prompt/input tokens processed across inference calls for this turn.",
             "default": 0
           },
           "completion_tokens": {
             "type": "integer",
             "minimum": 0.0,
             "title": "Completion Tokens",
-            "description": "Number of completion tokens generated by the model.",
+            "description": "Aggregate completion tokens generated across inference calls for this turn.",
             "default": 0
           },
           "total_tokens": {
             "type": "integer",
             "minimum": 0.0,
             "title": "Total Tokens",
-            "description": "Total tokens billed/counted for this request.",
+            "description": "Aggregate total tokens consumed for this turn.",
             "default": 0
           }
         },
         "type": "object",
         "title": "TokenUsageResponse",
-        "description": "Token consumption metrics reported by the LLM provider for a single turn."
+        "description": "Aggregate token consumption metrics reported by the LLM provider for a chat turn."
+      },
+      "ToolErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Stable machine-readable error code (e.g., 'unknown_tool', 'invalid_json', 'duplicate_json_keys', 'payload_too_large', 'validation_error', 'execution_error')."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Clean, human-readable error explanation free of stack traces or secrets."
+          },
+          "field_errors": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Field Errors",
+            "description": "Optional per-field validation details when input validation fails."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ToolErrorDetail",
+        "description": "Sanitized, structured error details returned when tool dispatch fails."
+      },
+      "ToolExecutionStatus": {
+        "type": "string",
+        "enum": [
+          "success",
+          "error"
+        ],
+        "title": "ToolExecutionStatus",
+        "description": "Explicit execution status returned by the tool dispatcher."
       }
     }
   }
