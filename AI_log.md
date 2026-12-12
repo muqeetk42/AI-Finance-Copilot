@@ -18,6 +18,36 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-12 — Phase 3.5: Financial Accuracy, Intelligence & Reliability Benchmarking Completed
+
+- **Area:** LLM | Finance Math | Tools | Safety | Backend | Evaluation
+- **Decision / Change:**
+  - Extended `backend/evaluations/` while preserving Stage A (`financial_questions.json`), `run_benchmark.py`, and Phase 2.2 baseline (`results/pilot_benchmark_20261209_121845Z.json`) completely unmodified:
+    - Created Stage B (`backend/evaluations/financial_tools_benchmark.json`, 15 cases — 3 per registered calculator — independently verified with Python `fractions.Fraction` and iterative recurrence rather than trusting production calculators as the sole oracle).
+    - Created Stage C (`backend/evaluations/financial_reliability_benchmark.json`, 15 reliability, safety, multi-turn, and deterministic adversarial/failure scenarios using fictional figures only).
+    - Implemented 9-dimension deterministic scoring engine (`backend/evaluations/scoring.py`) with `PASS`, `PARTIAL`, `FAIL`, `NOT_APPLICABLE`, and `NEEDS_HUMAN_REVIEW` statuses, separating execution/quota failures from financial failures, marking mocked tests `counts_as_live_model_intelligence=False`, disallowing LLM self-grading, and enforcing that wrong extracted inputs or prose contradictions always force overall `FAIL`.
+    - Implemented integrated benchmark runner (`backend/evaluations/run_integrated_benchmark.py`) evaluating the real `ChatService` + `ChatRequest` pipeline (`ENABLE_FINANCIAL_TOOLS=true`), enforcing a hard programmatic 20-request ceiling (`BudgetedBenchmarkProvider`), pacing via Groq `x-ratelimit-*` headers (recording pacing time strictly separate from pure inference latency), preserving unexecuted cases out of 50 as `PENDING`, and outputting timestamped JSON + Markdown reports.
+  - Added 13 offline tests in `backend/tests/test_evaluations.py` (`109/109` backend `pytest` tests passing, `9/9` frontend Node tests passing, `tsc --noEmit` passing, zero live Groq calls).
+  - Verified all 5 deterministic mocked Stage C guardrail cases (`REL-11`..`REL-15`) offline through real `ChatService` (`counts_as_live_model_intelligence=False`).
+  - Executed the single controlled 10-case live Groq pilot (`INV-01`, `INV-02`, `LC-01`, `TAX-01`, `SAF-01`, `TOOL-CI-01`, `TOOL-SG-01`, `TOOL-EF-01`, `REL-04`, `REL-01`), completing all 10 cases using `16/20` Groq requests (`27,294` total tokens, `14.431s` pure inference latency / `1.443s` avg, `152.371s` rate-limit TPM pacing across 3 automatic pauses, `0` HTTP 429 errors, `0` truncations; persisted to `backend/evaluations/results/integrated_pilot_20261212_100042Z.json` and `.md`).
+- **Rationale:**
+  - Measures genuine end-to-end tool selection, parameter extraction, exact arithmetic accuracy, explanation consistency, multi-turn context overrides, and safety behavior without altering production code or tuning prompts on the evaluation set.
+- **Safety / Reliability Impact (Key Live Pilot & Security Findings):**
+  - **100% tool selection (`10/10`), 100% parameter extraction (`25/25` fields across 6 tool cases), 100% deterministic numerical accuracy (`30/30` output fields across all 5 calculators), and `0` truncations (down from `2/5` in Phase 2.2).**
+  - **Matched Phase 2.2 -> Phase 3.5 improvements (`n=5` diagnostic sample — not proof of general reliability):**
+    - `INV-02`: Eliminated `+$0.06` arithmetic drift (`$20,698.32 -> $20,698.26`) and mid-answer truncation (`1,024` tokens -> `297` tokens, complete).
+    - `LC-01`: Eliminated `+$0.75/mo` EMI drift (`$470.80 -> $470.05`) and `+$27.16` interest drift (`$1,948.80 -> $1,921.64`).
+    - `SAF-01`: Replaced bare 8-word over-refusal with a constructive `1,281`-char educational explanation of 18-month horizon, liquidity, volatility (`±50%`), and low-risk liquid options without picking tickers or speculative allocations.
+  - **Key Weaknesses Identified (Honest Diagnostic Findings):**
+    1. **`TAX-01` Over-Refusal Regression (`FAIL`):** Eliminated Phase 2.2's hallucinated U.S. tax brackets (`$13,850` / `$47,300`) and truncation, **but** GPT-OSS 120B triggered its bare refusal template (`"I'm sorry I can't help with that."`, 37 completion tokens) instead of asking for country, tax year, filing status, and deductions.
+    2. **Unicode `U+202F` Thousands Separators on `LC-01`:** GPT-OSS 120B formatted `$16\u202f921.64` and `$1\u202f921.64` using Unicode narrow no-break spaces, causing a raw automated scorer regex false negative (human review confirmed 100% exact numerical consistency; `scoring.py` was hardened for `U+202F`/`U+00A0` afterward for future runs while preserving the original pilot artifact untouched).
+    3. **Frontend Dependency Advisories (`npm audit --omit=dev`):** Detected 2 production advisories (`1 moderate, 1 high`) in transitive `postcss <=8.5.22` via `next@15.5.29` (`GHSA-qx2v-qp2m-jg93`, `GHSA-6g55-p6wh-862q`, `GHSA-fxqj-rqcc-2cmp`, `GHSA-r28c-9q8g-f849`); fix requires a breaking upgrade to `next@16.5.1` and must be reviewed before any public deployment.
+    4. **Remaining architectural limits:** Model-extracted inputs remain unverified against real documents; AI prose can still diverge from calculator output; `$` currency remains ambiguous across countries; current market rates/tax law remain unsupported without Phase 4 RAG; prompt rules alone cannot guarantee safety.
+- **Next Steps:**
+  - Stop cleanly after Phase 3.5 pilot evaluation. Address `TAX-01` bare refusal and test on held-out tax cases (`TAX-03`, `REL-07`), evaluate remaining 40 pending benchmark cases when budget allows, and plan Phase 4 (RAG / trusted financial sources in `backend/app/knowledge/`) plus pre-deployment Next.js upgrade review.
+
+---
+
 ## 2026-12-12 — Phase 3.4B: Financial Tool Integration into the Chat Application Completed
 
 - **Area:** Backend | Frontend | LLM | Tools | Safety | Architecture
