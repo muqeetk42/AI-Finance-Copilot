@@ -1,0 +1,839 @@
+{
+  "manifest_version": "1.0.0",
+  "updated_date": "2026-12-12",
+  "jurisdiction_policy_note": "India-specific regulatory and tax sources remain strictly 'in'; U.S.-specific sources remain strictly 'us'; 'jurisdiction_neutral' is used only where actual document content contains universal financial principles with no country-specific statutory or institutional prescriptions. Currency symbols ('$' or '₹') never establish tax jurisdiction or residency. Unknown effective dates on time-sensitive documents are never treated as evidence of current regulations.",
+  "documents": [
+    {
+      "document_id": "sec-budgeting-finances-v1",
+      "title": "Figure Out Your Finances",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/save-and-invest/figure-out-your-finances",
+      "source_domain": "www.investor.gov",
+      "category": "personal_budgeting_and_saving",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "jurisdiction_neutral",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "087ba275fedee76178239637381f3a861b46088a8e0ebbc77ff6b3a7f68dcf74",
+      "source_references": [
+        "Figure Out Your Finances"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "General financial planning overview; does not provide individualized budgeting ratios or country-specific tax treatment.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-budgeting-finances-v1.md",
+      "topics": [
+        "budgeting",
+        "cash_flow",
+        "net_worth",
+        "saving_basics"
+      ]
+    },
+    {
+      "document_id": "sec-emergency-fund-v1",
+      "title": "Save for a Rainy Day (Emergency Fund)",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/save-and-invest/save-rainy-day",
+      "source_domain": "www.investor.gov",
+      "category": "emergency_funds",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "7ff4426e63eae645c48b0cfdc638464fdbe0def0dbaab03b46ed9a8f5c2944c7",
+      "source_references": [
+        "Save for a Rainy Day"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "References U.S. federal deposit insurance programs (FDIC and NCUA); deposit insurance institutions and limits differ in other countries (e.g., DICGC in India).",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-emergency-fund-v1.md",
+      "topics": [
+        "emergency_fund",
+        "liquidity",
+        "deposit_insurance",
+        "rainy_day_savings"
+      ]
+    },
+    {
+      "document_id": "sec-compound-interest-v1",
+      "title": "What is Compound Interest?",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/additional-resources/information/youth/teachers-classroom-resources/what-compound-interest",
+      "source_domain": "www.investor.gov",
+      "category": "interest_and_compounding",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "jurisdiction_neutral",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "ed3aa26b246d66ea85d8aa07914cffd407444a909bc9ab0d3352c92964aa45e6",
+      "source_references": [
+        "What is compound interest?",
+        "Rule of 72",
+        "Suggested student activities"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Educational classroom resource using illustrative constant rates; real-world investment returns fluctuate and exclude taxes and fees.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-compound-interest-v1.md",
+      "topics": [
+        "simple_interest",
+        "compound_interest",
+        "rule_of_72",
+        "time_value_of_money"
+      ]
+    },
+    {
+      "document_id": "sec-high-interest-debt-v1",
+      "title": "Pay Off Credit Cards or Other High Interest Debt",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/save-and-invest/pay-credit-cards-or-other-high-interest",
+      "source_domain": "www.investor.gov",
+      "category": "borrowing_and_loans",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "jurisdiction_neutral",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "f21e3c90f1128cd39eecdf5d5b6b1e34e2181b597a73e469c0938e98555ee078",
+      "source_references": [
+        "Pay Off Credit Cards or Other High Interest Debt",
+        "Put Away the Plastic",
+        "Know What You Owe",
+        "Pay Off the Card with the Highest Rate"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "General personal finance principle comparing borrowing cost against investment risk; does not replace individual debt-restructuring or legal guidance.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-high-interest-debt-v1.md",
+      "topics": [
+        "responsible_borrowing",
+        "high_interest_debt",
+        "credit_cards",
+        "debt_repayment"
+      ]
+    },
+    {
+      "document_id": "sec-mutual-funds-v1",
+      "title": "Mutual Funds",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/investment-products/mutual-funds-and-exchange-traded-funds-etfs/mutual-funds",
+      "source_domain": "www.investor.gov",
+      "category": "mutual_funds",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "314eac0573bf91476552293f40ced25f93923178053e8efd829fc13c1cf958b8",
+      "source_references": [
+        "Mutual Funds",
+        "What are mutual funds?",
+        "Why do people buy mutual funds?",
+        "How do I earn money from mutual funds?",
+        "What are the risks of investing in mutual funds?",
+        "What do I pay for my mutual fund?",
+        "What are some common mutual fund investing strategies?",
+        "What types of mutual funds are there?"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Written under U.S. SEC and FINRA regulatory terminology (e.g., U.S. Investment Company Act structures and FDIC non-coverage notices); Indian mutual fund structures and SEBI rules differ.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-mutual-funds-v1.md",
+      "topics": [
+        "mutual_funds",
+        "nav",
+        "expense_ratios",
+        "loads",
+        "active_management"
+      ]
+    },
+    {
+      "document_id": "sec-etfs-v1",
+      "title": "Exchange-Traded Funds (ETFs)",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/investment-products/mutual-funds-and-exchange-traded-2",
+      "source_domain": "www.investor.gov",
+      "category": "etfs",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "61c34e0d33c1fceefc98c54950ccd162d2fb81ac7f6572b20300012158ff3d19",
+      "source_references": [
+        "Exchange-Traded Funds (ETFs)",
+        "What are ETFs?",
+        "Why do people buy ETFs?",
+        "How do I earn money from ETFs?",
+        "What are the risks of investing in ETFs?",
+        "What do I pay for my ETF?",
+        "What types of ETFs are there?",
+        "How do I buy and sell ETFs?"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Describes U.S. SEC-registered ETFs, authorized participants, and U.S. tax/regulatory disclosures; ETF mechanics in non-U.S. markets may vary.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-etfs-v1.md",
+      "topics": [
+        "etfs",
+        "intraday_trading",
+        "bid_ask_spread",
+        "active_vs_passive_etfs",
+        "fees"
+      ]
+    },
+    {
+      "document_id": "sec-index-funds-v1",
+      "title": "Index Funds (Passive vs. Active Investing)",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/investment-products/mutual-funds-and-exchange-traded-4",
+      "source_domain": "www.investor.gov",
+      "category": "index_funds_and_passive_investing",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "61896dffa6f98ad541b420b7ef66504d172174053dd4044245ef6798a4b23f5b",
+      "source_references": [
+        "Index Funds",
+        "What is in an index fund?",
+        "How do index funds invest?",
+        "What are the costs associated with index funds?",
+        "What are some risks of index funds?",
+        "Before You Invest"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "References U.S. SEC EDGAR filings and U.S. fund categories; clarifies that index funds can be structured as either mutual funds or ETFs.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-index-funds-v1.md",
+      "topics": [
+        "index_funds",
+        "passive_investing",
+        "active_vs_passive",
+        "mutual_fund_vs_etf",
+        "tracking_error"
+      ]
+    },
+    {
+      "document_id": "sec-asset-allocation-diversification-v1",
+      "title": "Asset Allocation and Diversification",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/getting-started/asset-allocation",
+      "source_domain": "www.investor.gov",
+      "category": "diversification_and_asset_allocation",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "jurisdiction_neutral",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "bc0f13255f4f3b67e228a419109851274871bfc38c98bf8fa82ce14fe6d1b3bb",
+      "source_references": [
+        "Asset Allocation and Diversification",
+        "What is asset allocation?",
+        "What is diversification?"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Educational framework only; diversification and asset allocation do not guarantee profit or protect against market loss.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-asset-allocation-diversification-v1.md",
+      "topics": [
+        "diversification",
+        "asset_allocation",
+        "rebalancing",
+        "time_horizon",
+        "risk_tolerance"
+      ]
+    },
+    {
+      "document_id": "sec-investment-risk-inflation-v1",
+      "title": "What is Risk? (Market, Volatility, Inflation and Purchasing Power Risk)",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/introduction-investing/investing-basics/what-risk",
+      "source_domain": "www.investor.gov",
+      "category": "inflation_and_purchasing_power",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "c0c15e8b355c1d30d5b306b111f4fe55080d93fdbf8cfa1d17e56f3ce84f6f92",
+      "source_references": [
+        "What is Risk?",
+        "Business Risk",
+        "Volatility Risk",
+        "Inflation Risk",
+        "Interest Rate Risk",
+        "Liquidity Risk",
+        "Are there any Guarantees?"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Mentions U.S. FDIC and NCUA deposit insurance when contrasting cash/deposit safety against inflation and market risk.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-investment-risk-inflation-v1.md",
+      "topics": [
+        "inflation_risk",
+        "purchasing_power",
+        "volatility_risk",
+        "concentration_risk",
+        "time_horizon"
+      ]
+    },
+    {
+      "document_id": "sec-fraud-red-flags-v1",
+      "title": "Red Flags of Investment Fraud Checklist",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/protect-your-investments/fraud/how-avoid-fraud/red-flags-investment-fraud-checklist",
+      "source_domain": "www.investor.gov",
+      "category": "fraud_and_unrealistic_guarantees",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "c1a93e33fbeb83bd5a815c0e2cb5a8c89839cdad3da230a9b3221b99f3fc565a",
+      "source_references": [
+        "Red Flags of Investment Fraud Checklist",
+        "Protect your investments by watching out for these red flags:",
+        "Three ways to avoid fraud:"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Verification steps reference U.S. SEC Investor.gov and EDGAR registries; investors in India or other countries should verify with their local regulator (e.g., SEBI).",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-fraud-red-flags-v1.md",
+      "topics": [
+        "investment_fraud",
+        "guaranteed_returns",
+        "ponzi_red_flags",
+        "unlicensed_sellers"
+      ]
+    },
+    {
+      "document_id": "sec-retirement-planning-basics-v1",
+      "title": "Retirement Toolkit: Starting Early (First Job)",
+      "publisher": "U.S. Securities and Exchange Commission (Investor.gov)",
+      "canonical_source_url": "https://www.investor.gov/additional-resources/retirement-toolkit/first-job",
+      "source_domain": "www.investor.gov",
+      "category": "retirement_planning",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "ad165242cfe1bad2e7d637e05330b15c1af903c1ae8e6124a63bb2221cafc41f",
+      "source_references": [
+        "First Job"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Mentions U.S.-specific retirement vehicles (such as IRAs and employer-sponsored plans); contribution limits and tax advantages depend on jurisdiction and tax year.",
+        "Publication and last-updated dates are not displayed on the source page and are recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "sec/sec-retirement-planning-basics-v1.md",
+      "topics": [
+        "retirement_planning",
+        "starting_early",
+        "compounding",
+        "ira",
+        "employer_retirement_plans"
+      ]
+    },
+    {
+      "document_id": "irs-capital-gains-topic409-v1",
+      "title": "IRS Topic No. 409: Capital Gains and Losses",
+      "publisher": "U.S. Internal Revenue Service (IRS)",
+      "canonical_source_url": "https://www.irs.gov/taxtopics/tc409",
+      "source_domain": "www.irs.gov",
+      "category": "taxation_and_jurisdiction",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "time_sensitive",
+      "applicable_tax_or_financial_year": "Tax Year 2025",
+      "publication_date": "unknown",
+      "last_updated_date": "2026-11-09",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "2025-01-01",
+      "effective_until": "2025-12-31",
+      "version": "1.0.0",
+      "content_checksum_sha256": "d19c32388759ca7064c86f5b904828ac677ec059b17593a2a65ba39054cfbf02",
+      "source_references": [
+        "Short-term or long-term",
+        "Capital gains tax rates",
+        "Limit on the deduction and carryover of losses",
+        "Where to report",
+        "Estimated tax payments",
+        "Net investment income tax"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Applies strictly to U.S. federal income tax; state/local taxes and non-U.S. tax regimes (such as India) have different holding periods, definitions, and rates.",
+        "Although IRS lists Page Last Reviewed on 2026-11-09, the embedded dollar thresholds explicitly state 'For taxable years beginning in 2025' (effective_until=2025-12-31); therefore, as of 2026-12-12, those 2025 dollar thresholds are flagged expired for 2026 tax-year calculations while conceptual definitions remain educational reference.",
+        "Not intended for computing an individual's exact tax liability without verified filing status, tax year, deductions, and cost basis."
+      ],
+      "relative_file_path": "irs/irs-capital-gains-topic409-v1.md",
+      "topics": [
+        "capital_gains",
+        "short_term_vs_long_term",
+        "holding_period",
+        "basis",
+        "capital_loss_limit",
+        "us_federal_tax"
+      ]
+    },
+    {
+      "document_id": "irs-tax-years-v1",
+      "title": "IRS Guide: Tax Years (Calendar vs. Fiscal Tax Year)",
+      "publisher": "U.S. Internal Revenue Service (IRS)",
+      "canonical_source_url": "https://www.irs.gov/businesses/small-businesses-self-employed/tax-years",
+      "source_domain": "www.irs.gov",
+      "category": "tax_year_and_dates",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "2026-11-23",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "57bdceeec6356659c720499661acb92185489892c39426ed6d5ebe06f1d55dd3",
+      "source_references": [
+        "Short tax year",
+        "Not in existence entire year",
+        "Changing your tax year"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Describes U.S. federal tax-year concepts (calendar year Jan 1–Dec 31 vs. fiscal year); contrasts with India's Financial Year (Apr 1–Mar 31) and Assessment Year terminology.",
+        "Does not cover state-level or non-U.S. statutory filing calendars."
+      ],
+      "relative_file_path": "irs/irs-tax-years-v1.md",
+      "topics": [
+        "tax_year",
+        "calendar_year",
+        "fiscal_year",
+        "short_tax_year",
+        "us_tax_terminology"
+      ]
+    },
+    {
+      "document_id": "irs-filing-status-v1",
+      "title": "IRS Guide: Filing Status",
+      "publisher": "U.S. Internal Revenue Service (IRS)",
+      "canonical_source_url": "https://www.irs.gov/filing/filing-status",
+      "source_domain": "www.irs.gov",
+      "category": "taxation_and_jurisdiction",
+      "content_type": "official_html_excerpt",
+      "language": "en",
+      "jurisdiction": "us",
+      "freshness_type": "time_sensitive",
+      "applicable_tax_or_financial_year": "unknown",
+      "publication_date": "unknown",
+      "last_updated_date": "2026-06-29",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "unknown",
+      "effective_until": "unknown",
+      "version": "1.0.0",
+      "content_checksum_sha256": "f6c1c0f23d63b5ded8a50bf2f597e1b1a392720f7aaa05151bb21ba106cb6064",
+      "source_references": [
+        "How filing status affects your tax",
+        "Five filing statuses"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "U.S. Federal Government work generally in the public domain under 17 U.S.C. § 105 (excluding any third-party trademarks or embedded external graphics). Cleaned HTML text excerpted strictly for educational reference with canonical URL attribution.",
+      "known_limitations": [
+        "Strictly U.S. federal income tax filing statuses (Single, Married Filing Jointly, Married Filing Separately, Head of Household, Qualifying Surviving Spouse); India does not use U.S. joint-return filing statuses.",
+        "Effective statutory date window is not printed on the overview page and is recorded explicitly as 'unknown'."
+      ],
+      "relative_file_path": "irs/irs-filing-status-v1.md",
+      "topics": [
+        "filing_status",
+        "standard_deduction",
+        "tax_brackets",
+        "us_federal_tax"
+      ]
+    },
+    {
+      "document_id": "rbi-housing-loans-faq-v1",
+      "title": "RBI Housing Loans FAQ: Loan Mechanics, EMI, Tenure, and Fine Print (Source-Grounded Notes)",
+      "publisher": "Reserve Bank of India (RBI)",
+      "canonical_source_url": "https://www.rbi.org.in/commonman/English/Scripts/FAQs.aspx?Id=701",
+      "source_domain": "www.rbi.org.in",
+      "category": "borrowing_and_loans",
+      "content_type": "official_faq_notes",
+      "language": "en",
+      "jurisdiction": "in",
+      "freshness_type": "time_sensitive",
+      "applicable_tax_or_financial_year": "unknown",
+      "publication_date": "2009-11-10",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "2009-11-10",
+      "effective_until": "unknown",
+      "version": "1.0.0",
+      "content_checksum_sha256": "531efbb879b996d492123dce1fe19599d92b4ee2dc8db1c1cbb53ac8a2f5464e",
+      "source_references": [
+        "Q2: Home loan eligibility and repayment capacity",
+        "Q3 & Q6: EMI and monthly reducing balance method",
+        "Q5: Fixed vs. floating interest rate options and reset clauses",
+        "Q7 & Q8: Tenure effect on loan cost and amortization schedule",
+        "Q12 & Q16: Comparing lenders, APR, fees, and reading loan fine print"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "Reserve Bank of India website displays '© Reserve Bank of India. All Rights Reserved.' Original prose is not reproduced verbatim; this document contains concise, original source-grounded educational notes verified against the live RBI FAQ page on 2026-12-12.",
+      "known_limitations": [
+        "Official RBI FAQ Display Date is 2009-11-10 (historical): legacy references on the source page to BPLR benchmarks, 2–3% floating-rate prepayment charges, and 2009 Section 80C/interest caps are outdated and must NOT be cited as current Indian banking or tax regulations.",
+        "Because effective_until is unknown on this time-sensitive 2009 FAQ, the catalog marks it not currently applicable for regulatory rules while retaining its conceptual loan-mechanics notes for historical/educational context."
+      ],
+      "relative_file_path": "rbi/rbi-housing-loans-faq-v1.md",
+      "topics": [
+        "emi",
+        "reducing_balance",
+        "fixed_vs_floating_rate",
+        "loan_tenure",
+        "amortization",
+        "responsible_borrowing",
+        "india_banking"
+      ]
+    },
+    {
+      "document_id": "rbi-card-transactions-faq-v1",
+      "title": "RBI Card Transactions FAQ: Debit, Credit, Prepaid Cards and Security (Source-Grounded Notes)",
+      "publisher": "Reserve Bank of India (RBI)",
+      "canonical_source_url": "https://www.rbi.org.in/commonman/English/Scripts/FAQs.aspx?Id=1498",
+      "source_domain": "www.rbi.org.in",
+      "category": "borrowing_and_loans",
+      "content_type": "official_faq_notes",
+      "language": "en",
+      "jurisdiction": "in",
+      "freshness_type": "time_sensitive",
+      "applicable_tax_or_financial_year": "unknown",
+      "publication_date": "unknown",
+      "last_updated_date": "2023-05-11",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "2023-05-11",
+      "effective_until": "unknown",
+      "version": "1.0.0",
+      "content_checksum_sha256": "bee183d68cc382fee3a26f48e84062eb8d9db4168e897cdc0a691aea3b327c4b",
+      "source_references": [
+        "Q1 & Q2: Debit, credit, and prepaid card classification and authorized issuers in India",
+        "Q3–Q5: Domestic/international usage and Small vs. Full-KYC PPIs",
+        "Q8 & Q9: Card-Present vs. Card-Not-Present transactions and user-configurable limits",
+        "Q10–Q12: Transaction alerts, Additional Factor of Authentication (AFA), and unauthorized transaction liability"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "Reserve Bank of India website displays '© Reserve Bank of India. All Rights Reserved.' Original prose is not copied verbatim; contains concise, original source-grounded notes verified against the live RBI FAQ page (Updated as on May 11, 2023) on 2026-12-12.",
+      "known_limitations": [
+        "Applies strictly to payment cards issued in India under RBI regulation; card rules, contactless thresholds, and fraud liability frameworks differ in other countries.",
+        "Last updated on 2023-05-11 with no stated expiration date (effective_until='unknown'); current transaction limits or circular amendments after May 2023 must be verified against latest RBI Master Directions."
+      ],
+      "relative_file_path": "rbi/rbi-card-transactions-faq-v1.md",
+      "topics": [
+        "credit_cards",
+        "debit_cards",
+        "prepaid_cards",
+        "card_security",
+        "fraud_protection",
+        "india_banking"
+      ]
+    },
+    {
+      "document_id": "sebi-smart-investor-v1",
+      "title": "SEBI SMART Investor: Long-Term Discipline, Risk Awareness, and Goal Planning (Source-Grounded Notes)",
+      "publisher": "Securities and Exchange Board of India (SEBI Investor Education)",
+      "canonical_source_url": "https://investor.sebi.gov.in/smartinvestor.html",
+      "source_domain": "investor.sebi.gov.in",
+      "category": "risk_and_time_horizons",
+      "content_type": "source_grounded_notes",
+      "language": "en",
+      "jurisdiction": "in",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "bf5db3a9835058a9886552230d9a3186c927de19d01c3d967f8130ddc7de0ae6",
+      "source_references": [
+        "SMART Investor overview (risk/reward awareness and downturn discipline)",
+        "Checklist: Seven points a SMART investor considers before investing"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "SEBI Investor Education portal content is subject to SEBI website terms/copyright. Original text is not copied verbatim; this file stores concise, original source-grounded educational notes verified directly against investor.sebi.gov.in on 2026-12-12.",
+      "known_limitations": [
+        "High-level behavioral and investor-discipline principles published by SEBI for Indian retail investors; does not provide product-specific suitability advice or quantitative asset-allocation formulas.",
+        "Publication and last-updated dates are not published on the source HTML page and are explicitly recorded as 'unknown'."
+      ],
+      "relative_file_path": "sebi/sebi-smart-investor-v1.md",
+      "topics": [
+        "long_term_investing",
+        "risk_awareness",
+        "investment_goals",
+        "diversification",
+        "behavioral_discipline",
+        "india_markets"
+      ]
+    },
+    {
+      "document_id": "sebi-due-diligence-v1",
+      "title": "SEBI Investor Due Diligence: Scrutinizing Schemes and Fundamentals (Source-Grounded Notes)",
+      "publisher": "Securities and Exchange Board of India (SEBI Investor Education)",
+      "canonical_source_url": "https://investor.sebi.gov.in/due_diligence.html",
+      "source_domain": "investor.sebi.gov.in",
+      "category": "fraud_and_unrealistic_guarantees",
+      "content_type": "source_grounded_notes",
+      "language": "en",
+      "jurisdiction": "in",
+      "freshness_type": "evergreen",
+      "applicable_tax_or_financial_year": "not_applicable",
+      "publication_date": "unknown",
+      "last_updated_date": "unknown",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "not_applicable",
+      "effective_until": "not_applicable",
+      "version": "1.0.0",
+      "content_checksum_sha256": "e289dcfa75f59d33e69a0201dc11f68c1aebe0fae226ca86470f3291f2117230",
+      "source_references": [
+        "Due Diligence definition",
+        "Factors to consider while doing Due Diligence",
+        "Investor caution themes: fundamentals, avoiding luring schemes, risk-return analysis"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "SEBI Investor Education portal content is subject to SEBI website terms/copyright. Original prose is not copied verbatim; contains concise, original source-grounded notes verified directly against investor.sebi.gov.in/due_diligence.html on 2026-12-12.",
+      "known_limitations": [
+        "General educational due-diligence checklist for Indian securities investors; does not substitute for reviewing official SEBI-registered offer documents or consulting a SEBI-registered investment adviser.",
+        "Publication and last-updated dates are not published on the source HTML page and are explicitly recorded as 'unknown'."
+      ],
+      "relative_file_path": "sebi/sebi-due-diligence-v1.md",
+      "topics": [
+        "due_diligence",
+        "fraud_prevention",
+        "luring_schemes",
+        "fundamental_analysis",
+        "risk_return_profile",
+        "india_markets"
+      ]
+    },
+    {
+      "document_id": "incometax-in-salaried-ay2026-27-v1",
+      "title": "Income Tax India: Salaried Individuals, FY vs. AY Context, and Heads of Income (AY 2026-27 Notes)",
+      "publisher": "Income Tax Department of India",
+      "canonical_source_url": "https://www.incometax.gov.in/iec/foportal/help/individual/return-applicable-1",
+      "source_domain": "www.incometax.gov.in",
+      "category": "tax_year_and_dates",
+      "content_type": "source_grounded_notes",
+      "language": "en",
+      "jurisdiction": "in",
+      "freshness_type": "time_sensitive",
+      "applicable_tax_or_financial_year": "AY 2026-27 (FY 2025-26)",
+      "publication_date": "unknown",
+      "last_updated_date": "2026-07-09",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "2025-04-01",
+      "effective_until": "2027-03-31",
+      "version": "1.0.0",
+      "content_checksum_sha256": "26dff880bfd6d0b0d8b813ef38f46b722a253fb2560ccf07beed88bd2e645c50",
+      "source_references": [
+        "Salaried Individuals for AY 2026-27 overview and statutory disclaimer",
+        "Returns and Forms Applicable (ITR-1 SAHAJ, ITR-2, ITR-3, ITR-4 SUGAM)",
+        "Forms Applicable under Income Tax Act, 1961 (Form 12BB, Form 16, Form 26AS, AIS)"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "Income Tax Department of India portal guidance is subject to Government of India / incometax.gov.in website terms. Original tables and text are not copied verbatim; contains concise, original source-grounded educational notes verified on 2026-12-12.",
+      "known_limitations": [
+        "Applies strictly to Indian individual income taxation for Assessment Year 2026-27 (Financial Year 2025-26: April 1, 2025 to March 31, 2026) under the Income Tax Act, 1961.",
+        "Explicitly excludes detailed tax-slab calculations; exact tax liability depends on confirmed residential status, tax regime selection, applicable AY, income heads, exemptions, and deductions.",
+        "Source page itself notes it is general non-exhaustive guidance; authoritative statutory acts, rules, and notifications govern."
+      ],
+      "relative_file_path": "incometax_in/incometax-in-salaried-ay2026-27-v1.md",
+      "topics": [
+        "assessment_year",
+        "financial_year",
+        "india_income_tax",
+        "itr_forms",
+        "capital_gains_heads",
+        "tax_jurisdiction"
+      ]
+    },
+    {
+      "document_id": "incometax-in-non-resident-ay2026-27-v1",
+      "title": "Income Tax India: Non-Resident Individual & Section 6 Residential Status (AY 2026-27 Notes)",
+      "publisher": "Income Tax Department of India",
+      "canonical_source_url": "https://www.incometax.gov.in/iec/foportal/help/individual/return-applicable-0",
+      "source_domain": "www.incometax.gov.in",
+      "category": "taxation_and_jurisdiction",
+      "content_type": "source_grounded_notes",
+      "language": "en",
+      "jurisdiction": "in",
+      "freshness_type": "time_sensitive",
+      "applicable_tax_or_financial_year": "AY 2026-27 (FY 2025-26)",
+      "publication_date": "unknown",
+      "last_updated_date": "2026-06-30",
+      "retrieval_date": "2026-12-12",
+      "effective_from": "2025-04-01",
+      "effective_until": "2027-03-31",
+      "version": "1.0.0",
+      "content_checksum_sha256": "8f0f52b35c43c837356956a541f80905d74d815d7c7f2a7eb79c0f6e35b731c0",
+      "source_references": [
+        "Non-Resident Individual for AY 2026-2027 overview",
+        "Determination of Residential Status under Section 6 and Section 6(1A) of the Income Tax Act, 1961",
+        "Returns and Forms Applicable for Non-Resident Individuals (ITR-2, ITR-3, Form 16, Form 16A, Form 26AS, AIS)"
+      ],
+      "review_status": "pending_human_review",
+      "usage_and_licensing": "Income Tax Department of India portal guidance is subject to Government of India / incometax.gov.in website terms. Original text is not copied verbatim; contains concise, original source-grounded educational notes verified directly on 2026-12-12.",
+      "known_limitations": [
+        "Applies strictly to Indian tax residency classification under Section 6 of the Income Tax Act, 1961 for AY 2026-27 (FY 2025-26).",
+        "Does not cover Double Taxation Avoidance Agreements (DTAA) between India and other countries, foreign tax credits, or exact statutory tax computation.",
+        "A rupee symbol (₹) or Indian citizenship alone never determines tax residency; physical presence days and statutory conditions govern each financial year."
+      ],
+      "relative_file_path": "incometax_in/incometax-in-non-resident-ay2026-27-v1.md",
+      "topics": [
+        "residential_status",
+        "section_6",
+        "non_resident_indian",
+        "tax_jurisdiction",
+        "india_income_tax"
+      ]
+    }
+  ],
+  "acquisition_failures": [
+    {
+      "source_url": "https://www.rbi.org.in/financialeducation/BasicBanking.aspx",
+      "source_domain": "www.rbi.org.in",
+      "publisher": "Reserve Bank of India (RBI)",
+      "intended_topic": "Basic Banking, Budgeting and Saving (RBI Illustrated Comic Booklet)",
+      "attempted_date": "2026-12-12",
+      "reason": "pdf_only_deferred",
+      "http_status_code": 200,
+      "notes": "HTML page contains only a navigation shell linking to a 5,982 KB illustrated PDF comic (English_Comics_1.pdf). PDF extraction is deferred from Phase 4.1 HTML-first acquisition; no content was fabricated."
+    },
+    {
+      "source_url": "https://www.rbi.org.in/commonman/English/Scripts/fame.aspx",
+      "source_domain": "www.rbi.org.in",
+      "publisher": "Reserve Bank of India (RBI)",
+      "intended_topic": "RBI FAME (Financial Awareness Messages) Fourth Edition Booklet",
+      "attempted_date": "2026-12-12",
+      "reason": "pdf_only_deferred",
+      "http_status_code": 200,
+      "notes": "RBI FAME landing page links to downloadable multi-language PDF booklets rather than inline HTML messages. Deferred cleanly until PDF ingestion/copyright review is scoped; no text was fabricated."
+    },
+    {
+      "source_url": "https://investor.sebi.gov.in/stock-market-guru-scams.html",
+      "source_domain": "investor.sebi.gov.in",
+      "publisher": "Securities and Exchange Board of India (SEBI Investor Education)",
+      "intended_topic": "SEBI Investor Warning on Stock Market Guru Scams",
+      "attempted_date": "2026-12-12",
+      "reason": "js_or_media_only_empty",
+      "http_status_code": 200,
+      "notes": "Returned HTTP 200 with only 139 characters of heading/navigation chrome because educational message is embedded as visual/video media rather than extractable HTML prose; left pending without fabrication."
+    }
+  ]
+}
