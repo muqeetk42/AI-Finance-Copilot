@@ -133,3 +133,34 @@ test("buildContextHistoryPayload excludes failed calculation turns from outbound
     { role: "user", content: "Run broken calculation." },
   ]);
 });
+
+test("buildContextHistoryPayload excludes retrieval_error turns while retaining clarification turns", () => {
+  const messages: ConversationMessage[] = [
+    makeMessage("1", "user", "What are the capital gains tax thresholds?"),
+    {
+      ...makeMessage("2", "assistant", "Clarification Needed: please specify country and tax year."),
+      orchestrationStatus: "clarification_required",
+      explanationStatus: "clarification_required",
+    },
+    {
+      ...makeMessage("3", "assistant", "Knowledge catalog failed validation."),
+      orchestrationStatus: "retrieval_error",
+      explanationStatus: "failed",
+    },
+  ];
+
+  const history = buildContextHistoryPayload(
+    messages,
+    "United States, Tax Year 2025",
+    5,
+    8000
+  );
+
+  assert.deepEqual(history, [
+    { role: "user", content: "What are the capital gains tax thresholds?" },
+    {
+      role: "assistant",
+      content: "Clarification Needed: please specify country and tax year.",
+    },
+  ]);
+});

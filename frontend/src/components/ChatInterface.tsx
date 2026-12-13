@@ -20,6 +20,7 @@
 import React, { FormEvent, useEffect, useRef, useState } from "react";
 
 import CalculationCard from "@/components/CalculationCard";
+import KnowledgeSources from "@/components/KnowledgeSources";
 import SafeFormattedText from "@/components/SafeFormattedText";
 import { fetchBackendHealth, sendChatMessage } from "@/lib/api";
 import {
@@ -102,23 +103,46 @@ export default function ChatInterface(): React.JSX.Element {
     feedBottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [conversationMessages, isSendingMessage]);
 
-  /** Compute concise header badge text and styling reflecting live AI + tool mode. */
-  function getHeaderBadgeInfo(): { label: string; isLiveAi: boolean } {
+  /** Compute concise header badge text and styling reflecting live AI, routing, and RAG mode. */
+  function getHeaderBadgeInfo(): {
+    label: string;
+    variant: "live" | "preview" | "mock";
+  } {
     if (!backendHealth) {
-      return { label: "Experimental AI · Educational", isLiveAi: true };
-    }
-    if (backendHealth.llm_connected) {
-      return {
-        label: backendHealth.financial_tools_enabled
-          ? "Experimental AI · Live + Calculators"
-          : "Experimental AI · Live",
-        isLiveAi: true,
-      };
+      return { label: "Experimental AI · Educational", variant: "live" };
     }
     if (backendHealth.llm_provider === "mock") {
-      return { label: "Offline Mock Mode", isLiveAi: false };
+      return { label: "Offline Mock Mode", variant: "mock" };
     }
-    return { label: "AI Configuration Needed", isLiveAi: false };
+    if (!backendHealth.llm_connected) {
+      return { label: "AI Configuration Needed", variant: "mock" };
+    }
+    if (backendHealth.intelligent_routing_enabled) {
+      if (backendHealth.knowledge_retrieval_enabled) {
+        if (backendHealth.knowledge_retrieval_policy === "development_preview") {
+          return {
+            label: "Experimental AI · Dev Preview (Unreviewed RAG)",
+            variant: "preview",
+          };
+        }
+        return {
+          label: "Experimental AI · Routing + Strict RAG",
+          variant: "live",
+        };
+      }
+      return {
+        label: backendHealth.financial_tools_enabled
+          ? "Experimental AI · Routing + Calculators"
+          : "Experimental AI · Routing",
+        variant: "live",
+      };
+    }
+    return {
+      label: backendHealth.financial_tools_enabled
+        ? "Experimental AI · Live + Calculators"
+        : "Experimental AI · Live",
+      variant: "live",
+    };
   }
 
   /**
@@ -225,6 +249,40 @@ export default function ChatInterface(): React.JSX.Element {
         failedToolCalls: backendResponse.failed_tool_calls ?? [],
         displayCurrency: resolvedDisplayCurrency,
         inferenceRequestCount: backendResponse.inference_request_count,
+        queryRoute: backendResponse.query_route ?? null,
+        routingReasonCode: backendResponse.routing_reason_code ?? null,
+        retrievalPolicy: backendResponse.retrieval_policy ?? null,
+        retrievalStatus: backendResponse.retrieval_status ?? null,
+        generationStatus: backendResponse.generation_status ?? null,
+        knowledgeCitations: backendResponse.knowledge_citations ?? [],
+        retrievedEvidenceSources:
+          backendResponse.retrieved_evidence_sources ?? [],
+        retrievedSourceIds: backendResponse.retrieved_source_ids ?? [],
+        citedSourceIds: backendResponse.cited_source_ids ?? [],
+        citationValidationStatus:
+          backendResponse.citation_validation_status ?? null,
+        knowledgeNotices: backendResponse.knowledge_notices ?? [],
+        containsUnreviewedPreviewEvidence: Boolean(
+          backendResponse.contains_unreviewed_preview_evidence
+        ),
+        containsHistoricalEvidence: Boolean(
+          backendResponse.contains_historical_evidence
+        ),
+        approvedForProductionUse: Boolean(
+          backendResponse.approved_for_production_use
+        ),
+        missingInformationFields:
+          backendResponse.missing_information_fields ?? [],
+        clarificationReason: backendResponse.clarification_reason ?? null,
+        knowledgeLimitationReason:
+          backendResponse.knowledge_limitation_reason ?? null,
+        isEvidenceOnlyFallback: Boolean(
+          backendResponse.is_evidence_only_fallback
+        ),
+        calculationSummaryText:
+          backendResponse.calculation_summary_text ?? null,
+        knowledgeExplanationText:
+          backendResponse.knowledge_explanation_text ?? null,
         createdAtIso: backendResponse.timestamp,
       };
 
@@ -293,15 +351,17 @@ export default function ChatInterface(): React.JSX.Element {
             <h1 className={styles.productTitle}>Finance Copilot</h1>
             <p className={styles.subtitle}>
               Experimental financial education assistant · deterministic
-              calculators separated from AI explanations
+              calculators &amp; cited official sources separated from AI prose
             </p>
           </div>
           <div className={styles.headerActions}>
             <span
               className={`${styles.phaseBadge} ${
-                headerBadge.isLiveAi
+                headerBadge.variant === "live"
                   ? styles.aiStatusBadge
-                  : styles.mockStatusBadge
+                  : headerBadge.variant === "preview"
+                    ? styles.previewStatusBadge
+                    : styles.mockStatusBadge
               }`}
             >
               {headerBadge.label}
@@ -342,14 +402,48 @@ export default function ChatInterface(): React.JSX.Element {
               const isUser = messageItem.senderRole === "user";
               const calculations = messageItem.calculations ?? [];
               const failedToolCalls = messageItem.failedToolCalls ?? [];
+              const knowledgeCitations = messageItem.knowledgeCitations ?? [];
+              const retrievedEvidenceSources =
+                messageItem.retrievedEvidenceSources ?? [];
+              const recognizedCitationIds =
+                (messageItem.citedSourceIds &&
+                messageItem.citedSourceIds.length > 0
+                  ? messageItem.citedSourceIds
+                  : messageItem.retrievedSourceIds) ?? [];
+
               const isDeterministicFallback =
                 messageItem.explanationStatus === "deterministic_fallback";
+              const isClarification =
+                messageItem.explanationStatus === "clarification_required";
+              const isUnsupported =
+                messageItem.explanationStatus === "unsupported_request";
+              const isInsufficientEvidence =
+                messageItem.explanationStatus === "insufficient_evidence";
+              const isEvidenceOnlyFallback =
+                messageItem.explanationStatus === "evidence_only_fallback" ||
+                messageItem.isEvidenceOnlyFallback === true;
               const isFailedTurn = messageItem.explanationStatus === "failed";
+              const isCombinedTurn = messageItem.queryRoute === "combined";
+              const isGroundedAi =
+                !isUser &&
+                messageItem.isMockResponse === false &&
+                messageItem.explanationStatus === "ai_generated" &&
+                (messageItem.queryRoute === "knowledge_retrieval" ||
+                  (isCombinedTurn && knowledgeCitations.length > 0));
               const isAiExplanation =
                 !isUser &&
                 messageItem.isMockResponse === false &&
                 !isDeterministicFallback &&
-                !isFailedTurn;
+                !isClarification &&
+                !isUnsupported &&
+                !isInsufficientEvidence &&
+                !isEvidenceOnlyFallback &&
+                !isFailedTurn &&
+                !isGroundedAi;
+
+              const hasKnowledgeSourcesToShow =
+                knowledgeCitations.length > 0 ||
+                retrievedEvidenceSources.length > 0;
 
               return (
                 <div
@@ -363,18 +457,46 @@ export default function ChatInterface(): React.JSX.Element {
                     {!isUser && messageItem.isMockResponse === true && (
                       <span className={styles.mockTag}>Mock Response</span>
                     )}
+                    {isGroundedAi && (
+                      <span className={styles.groundedTag}>
+                        Grounded AI Explanation
+                      </span>
+                    )}
                     {isAiExplanation && (
                       <span className={styles.aiTag}>AI Explanation</span>
+                    )}
+                    {!isUser && isCombinedTurn && (
+                      <span className={styles.combinedTag}>
+                        Combined Response
+                      </span>
                     )}
                     {!isUser && isDeterministicFallback && (
                       <span className={styles.fallbackTag}>
                         Deterministic Summary
                       </span>
                     )}
-                    {!isUser && isFailedTurn && (
-                      <span className={styles.failedTag}>
-                        Calculation Failed
+                    {!isUser && isEvidenceOnlyFallback && (
+                      <span className={styles.fallbackTag}>
+                        Evidence-Only Fallback
                       </span>
+                    )}
+                    {!isUser && isClarification && (
+                      <span className={styles.clarificationTag}>
+                        Clarification Needed
+                      </span>
+                    )}
+                    {!isUser && isUnsupported && (
+                      <span className={styles.unsupportedTag}>
+                        Unsupported Capability
+                      </span>
+                    )}
+                    {!isUser && isInsufficientEvidence && (
+                      <span className={styles.limitationTag}>
+                        Knowledge Limitation
+                      </span>
+                    )}
+                    {!isUser && isFailedTurn && (
+                      <span className={styles.failedTag}>Request Issue</span>
                     )}
                     {!isUser && calculations.length > 0 && (
                       <span className={styles.calcCountTag}>
@@ -383,12 +505,30 @@ export default function ChatInterface(): React.JSX.Element {
                           : `${calculations.length} Calculator Results`}
                       </span>
                     )}
+                    {!isUser && knowledgeCitations.length > 0 && (
+                      <span className={styles.citationCountTag}>
+                        {knowledgeCitations.length === 1
+                          ? "1 Cited Source"
+                          : `${knowledgeCitations.length} Cited Sources`}
+                      </span>
+                    )}
+                    {!isUser &&
+                      messageItem.containsUnreviewedPreviewEvidence && (
+                        <span className={styles.previewTag}>
+                          Dev Preview · Unreviewed
+                        </span>
+                      )}
+                    {!isUser && messageItem.containsHistoricalEvidence && (
+                      <span className={styles.historicalTag}>
+                        Historical Reference
+                      </span>
+                    )}
                     {!isUser && messageItem.wasTruncated && (
                       <span className={styles.truncatedTag}>Truncated</span>
                     )}
                   </div>
 
-                  {/* Structured Deterministic Financial Calculation Card(s) */}
+                  {/* Structured Deterministic Financial Calculation Card(s) — Always Separate from Knowledge Prose */}
                   {!isUser && calculations.length > 0 && (
                     <div className={styles.calculationCardsStack}>
                       {calculations.map((calcItem) => (
@@ -419,12 +559,48 @@ export default function ChatInterface(): React.JSX.Element {
                     </div>
                   )}
 
-                  {/* Assistant Explanation, Deterministic Fallback, or Failure Notice */}
+                  {/* Assistant Explanation, Clarification, Limitation, or Combined Prose */}
                   <div
                     className={`${styles.messageBubble} ${
                       isUser ? styles.userBubble : styles.assistantBubble
                     }`}
                   >
+                    {!isUser && isClarification && (
+                      <div className={styles.clarificationBanner} role="note">
+                        <strong>Clarification Required (0 AI calls):</strong>{" "}
+                        {messageItem.missingInformationFields &&
+                        messageItem.missingInformationFields.length > 0
+                          ? `Missing required details: ${messageItem.missingInformationFields
+                              .map((field) => field.replace(/_/g, " "))
+                              .join(", ")}.`
+                          : "Please provide the requested details before proceeding."}
+                      </div>
+                    )}
+
+                    {!isUser && isUnsupported && (
+                      <div className={styles.unsupportedBanner} role="note">
+                        <strong>Capability Boundary (0 AI calls):</strong>{" "}
+                        {messageItem.knowledgeLimitationReason ||
+                          "This request is outside Finance Copilot's currently supported capabilities."}
+                      </div>
+                    )}
+
+                    {!isUser && isInsufficientEvidence && (
+                      <div className={styles.limitationBanner} role="note">
+                        <strong>Knowledge Governance Abstention:</strong>{" "}
+                        {messageItem.knowledgeLimitationReason ||
+                          "No eligible authoritative evidence matched active governance filters; no ungrounded AI answer was generated."}
+                      </div>
+                    )}
+
+                    {!isUser && isEvidenceOnlyFallback && (
+                      <div className={styles.fallbackBanner} role="note">
+                        <strong>Evidence-Only Fallback:</strong> AI synthesis
+                        was unavailable or failed citation validation. Showing
+                        verbatim backend-retrieved reference excerpts below.
+                      </div>
+                    )}
+
                     {!isUser && messageItem.explanationNotice && (
                       <div className={styles.explanationNotice} role="note">
                         {messageItem.explanationNotice}
@@ -433,8 +609,35 @@ export default function ChatInterface(): React.JSX.Element {
 
                     {isUser ? (
                       messageItem.content
+                    ) : isCombinedTurn &&
+                      messageItem.knowledgeExplanationText ? (
+                      <div className={styles.combinedSections}>
+                        {calculations.length === 0 &&
+                          messageItem.calculationSummaryText && (
+                            <div className={styles.combinedSectionBox}>
+                              <p className={styles.combinedSectionLabel}>
+                                Calculation Subtask
+                              </p>
+                              <SafeFormattedText
+                                text={messageItem.calculationSummaryText}
+                              />
+                            </div>
+                          )}
+                        <div className={styles.combinedSectionBox}>
+                          <p className={styles.combinedSectionLabel}>
+                            Knowledge Explanation
+                          </p>
+                          <SafeFormattedText
+                            text={messageItem.knowledgeExplanationText}
+                            recognizedCitationIds={recognizedCitationIds}
+                          />
+                        </div>
+                      </div>
                     ) : (
-                      <SafeFormattedText text={messageItem.content} />
+                      <SafeFormattedText
+                        text={messageItem.content}
+                        recognizedCitationIds={recognizedCitationIds}
+                      />
                     )}
 
                     {/* Show deterministic fallback summary beneath a truncated AI reply */}
@@ -459,6 +662,25 @@ export default function ChatInterface(): React.JSX.Element {
                       </div>
                     )}
                   </div>
+
+                  {/* Backend-Validated Knowledge Source Citations (Strictly Separate from Calculation Cards) */}
+                  {!isUser && hasKnowledgeSourcesToShow && (
+                    <KnowledgeSources
+                      knowledgeCitations={knowledgeCitations}
+                      retrievedEvidenceSources={retrievedEvidenceSources}
+                      retrievalPolicy={messageItem.retrievalPolicy ?? null}
+                      containsUnreviewedPreviewEvidence={Boolean(
+                        messageItem.containsUnreviewedPreviewEvidence
+                      )}
+                      containsHistoricalEvidence={Boolean(
+                        messageItem.containsHistoricalEvidence
+                      )}
+                      isEvidenceOnlyFallback={isEvidenceOnlyFallback}
+                      citationValidationStatus={
+                        messageItem.citationValidationStatus ?? null
+                      }
+                    />
+                  )}
                 </div>
               );
             })

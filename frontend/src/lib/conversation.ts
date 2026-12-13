@@ -67,7 +67,8 @@ export function buildContextHistoryPayload(
     if (
       message.wasTruncated === true ||
       message.explanationStatus === "failed" ||
-      message.orchestrationStatus === "failed"
+      message.orchestrationStatus === "failed" ||
+      message.orchestrationStatus === "retrieval_error"
     ) {
       continue;
     }

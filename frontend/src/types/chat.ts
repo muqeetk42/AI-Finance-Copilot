@@ -1,11 +1,23 @@
 /**
- * TypeScript interfaces mirroring the FastAPI Phase 3.4B OpenAPI contract.
+ * TypeScript interfaces mirroring the FastAPI Phase 4.5 OpenAPI contract.
  * Kept strictly synchronized with `backend/app/schemas/chat.py` and
  * `shared/contracts/openapi.json`.
  */
 
 /** Allowed speaker roles in client-supplied conversation history. */
 export type ConversationHistoryRole = "user" | "assistant";
+
+/** Deterministic query routes emitted when intelligent routing is active. */
+export type QueryRoute =
+  | "direct_llm"
+  | "financial_tools"
+  | "knowledge_retrieval"
+  | "combined"
+  | "clarification_required"
+  | "unsupported_request";
+
+/** Server-enforced knowledge governance policy (never client-selectable). */
+export type KnowledgeRetrievalPolicy = "strict" | "development_preview";
 
 /** Single chronological prior turn sent alongside a follow-up question. */
 export interface ConversationHistoryItem {
@@ -46,6 +58,37 @@ export interface ChatCalculationItemPayload {
   error?: ToolErrorDetailPayload | null;
 }
 
+/** Backend-resolved authoritative knowledge source citation or evidence record. */
+export interface ChatKnowledgeCitationPayload {
+  source_id: string;
+  document_id: string;
+  document_title: string;
+  document_version: string;
+  chunk_id: string;
+  publisher: string;
+  canonical_source_url: string;
+  heading: string;
+  section_path: string[];
+  start_line: number;
+  end_line: number;
+  source_location: string;
+  jurisdiction: string;
+  applicable_tax_or_financial_year: string;
+  publication_date: string;
+  last_updated_date: string;
+  retrieval_date: string;
+  effective_from: string;
+  effective_until: string;
+  review_status: string;
+  applicability_status: string;
+  is_historical: boolean;
+  is_preview_unreviewed: boolean;
+  freshness_warning?: string | null;
+  citation_count_in_answer: number;
+  is_cited: boolean;
+  excerpt?: string | null;
+}
+
 /** Sanitized upstream provider rate-limit header snapshot. */
 export interface RateLimitSnapshotPayload {
   limit_requests?: number | null;
@@ -64,6 +107,10 @@ export type ExplanationStatus =
   | "ai_generated"
   | "ai_truncated"
   | "deterministic_fallback"
+  | "clarification_required"
+  | "unsupported_request"
+  | "insufficient_evidence"
+  | "evidence_only_fallback"
   | "mock"
   | "failed";
 
@@ -71,6 +118,8 @@ export type ExplanationStatus =
 export type ExplanationSource =
   | "llm"
   | "deterministic_formatter"
+  | "deterministic_router"
+  | "knowledge_fallback"
   | "mock"
   | "none";
 
@@ -101,6 +150,32 @@ export interface ChatResponsePayload {
   inference_request_count?: number;
   tool_rounds_executed?: number;
   rate_limit_info?: RateLimitSnapshotPayload | null;
+  // Phase 4.5 routing, RAG & citation governance fields
+  intelligent_routing_enabled?: boolean;
+  knowledge_retrieval_enabled?: boolean;
+  query_route?: QueryRoute | null;
+  routing_reason_code?: string | null;
+  retrieval_policy?: KnowledgeRetrievalPolicy | null;
+  retrieval_status?: string | null;
+  generation_status?: string | null;
+  knowledge_citations?: ChatKnowledgeCitationPayload[];
+  retrieved_evidence_sources?: ChatKnowledgeCitationPayload[];
+  retrieved_source_ids?: string[];
+  cited_source_ids?: string[];
+  citation_validation_status?: string | null;
+  citations_verify_factual_accuracy?: false;
+  evidence_jurisdictions?: string[];
+  evidence_applicable_dates?: Array<Record<string, string>>;
+  knowledge_notices?: string[];
+  contains_unreviewed_preview_evidence?: boolean;
+  contains_historical_evidence?: boolean;
+  approved_for_production_use?: boolean;
+  missing_information_fields?: string[];
+  clarification_reason?: string | null;
+  knowledge_limitation_reason?: string | null;
+  is_evidence_only_fallback?: boolean;
+  calculation_summary_text?: string | null;
+  knowledge_explanation_text?: string | null;
 }
 
 /** Response body returned by `GET /health`. */
@@ -112,6 +187,9 @@ export interface HealthResponsePayload {
   llm_provider?: string;
   model?: string | null;
   financial_tools_enabled?: boolean;
+  intelligent_routing_enabled?: boolean;
+  knowledge_retrieval_enabled?: boolean;
+  knowledge_retrieval_policy?: KnowledgeRetrievalPolicy;
 }
 
 /** Standardized JSON error body returned by FastAPI exception handlers. */
@@ -138,5 +216,26 @@ export interface ConversationMessage {
   failedToolCalls?: ChatCalculationItemPayload[];
   displayCurrency?: string | null;
   inferenceRequestCount?: number;
+  // Phase 4.5 routing & RAG fields (never trusted when sent back to backend)
+  queryRoute?: QueryRoute | null;
+  routingReasonCode?: string | null;
+  retrievalPolicy?: KnowledgeRetrievalPolicy | null;
+  retrievalStatus?: string | null;
+  generationStatus?: string | null;
+  knowledgeCitations?: ChatKnowledgeCitationPayload[];
+  retrievedEvidenceSources?: ChatKnowledgeCitationPayload[];
+  retrievedSourceIds?: string[];
+  citedSourceIds?: string[];
+  citationValidationStatus?: string | null;
+  knowledgeNotices?: string[];
+  containsUnreviewedPreviewEvidence?: boolean;
+  containsHistoricalEvidence?: boolean;
+  approvedForProductionUse?: boolean;
+  missingInformationFields?: string[];
+  clarificationReason?: string | null;
+  knowledgeLimitationReason?: string | null;
+  isEvidenceOnlyFallback?: boolean;
+  calculationSummaryText?: string | null;
+  knowledgeExplanationText?: string | null;
   createdAtIso: string;
 }
