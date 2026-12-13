@@ -18,6 +18,27 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-13 — Phase 4.3: Standalone Grounded Answer Generation & Citation Handling Completed
+
+- **Area:** RAG / Knowledge | LLM | Backend | Safety | Architecture | Evaluation
+- **Decision / Change:**
+  - **Provider-Independent Grounding & Citation Core (`backend/app/knowledge/grounding_models.py`, `context_builder.py`, `citations.py`):** Built immutable Pydantic grounding schemas, a dual-budget JSON-escaped evidence context builder (`max_evidence_tokens=650`, separate `max_overhead_tokens=420`, backend-assigned `S1..Sn` IDs, `<`/`>` escaped as `\u003c`/`\u003e` inside `<untrusted_reference_evidence format="json">`), and a deterministic citation validator rejecting fabricated IDs (`[S99]`), malformed markers (`[S0]`, `[Source 1]`, `[1]`), invented raw URLs, and missing citations without silent stripping, plus a deterministic evidence-only fallback formatter. Kept `app.knowledge` strictly decoupled from Groq, FastAPI, `app.llm`, `app.finance`, and `app.tools` (verified by AST tests).
+  - **Centralized Grounded Prompt & Standalone Service (`backend/app/core/prompts.py`, `backend/app/services/grounded_answer_service.py`):** Added `FINANCIAL_COPILOT_GROUNDED_SYSTEM_PROMPT` and implemented `GroundedAnswerService` (standalone, not wired into `/chat` or frontend). Retains `RetrievalPolicy.STRICT` as default, executes `0` LLM calls on `CLARIFICATION_REQUIRED` / `INSUFFICIENT_EVIDENCE` / `RETRIEVAL_ERROR`, limits generation strictly to `1` non-tool `generate_response()` call with `max_retries=0`, prepends deterministic development-preview / historical-year banners whenever applicable, and falls back to evidence-only output on provider errors, empty/truncated replies, or citation validation failures.
+  - **Optional Section 9 Relative-Score Cutoff Experiment (`retrieval_models.py`, `retrieval.py`):** Added opt-in `min_relative_score_ratio: float | None = None` (default disabled). Dev-split testing (`RET-Q01..Q10`) showed `0.50` raised `P@3` from `80% -> 90%` and trimmed avg context `551.9 -> 482.5` tokens, but dropped the substantive secondary diversification chunk on `RET-Q07` (`49.1%` of top score); therefore production defaults were intentionally left unchanged (`None`).
+  - **Standalone CLI, Offline Tests & Developer Guide (`test_grounded_answers.py`, `backend/tests/test_grounded_answers.py`, `docs/knowledge_base.md`):** Added `20` new offline tests (`155/155` backend `pytest` tests passing, `9/9` frontend tests + `tsc --noEmit` passing), a standalone `offline-mock` / `live-preview` CLI with hard 4-request budget (`BudgetedGroundedProvider`), and complete request-flow diagram, JSON examples, failure-mode table, and debugger breakpoints in `docs/knowledge_base.md`.
+- **Rationale:**
+  - Proves grounded evidence framing, deterministic citation verification, and safe fallback behavior in isolation before touching `/chat` or the frontend UI.
+  - Strictly separates retrieved evidence, validated citation metadata, and AI-generated prose so valid `[S#]` syntax is never misrepresented as proof of factual entailment.
+- **Safety / Reliability Impact (Controlled Live Verification — 3/4 Groq Calls, `5,803` Total Tokens, `0` HTTP 429s):**
+  - **Zero-inference deterministic guardrails (`3/3` exact):** Scenario D (missing country/year tax liability, `$85,000`) -> `clarification_required` (`0` calls, `0.184 ms`); Scenario E (US Tax Year 2026 unavailable) -> `insufficient_evidence` (`0` calls, `1.502 ms`); Scenario F (`STRICT` on 20 unreviewed docs) -> `insufficient_evidence` (`0` calls, `0.132 ms`).
+  - **Scenario A (Compound interest & Rule of 72, live preview):** GPT-OSS 120B omitted inline `[S#]` markers (`1,351` in / `439` out, `2,201 ms`); our validator caught `missing_citations` and cleanly returned deterministic `evidence_only_fallback` showing verbatim SEC excerpts & URLs with zero auto-retry.
+  - **Scenario B (US Index vs. ETF & Mutual Funds, live preview):** Valid citations `['S2', 'S1']` (`1,441` in / `758` out, `2,058 ms`), but manual factual audit revealed a crucial limitation: `S1` was a links-directory chunk (`sec-mutual-funds-v1::c008`) and `sec-etfs-v1` missed the `650`-token budget, so the model supplemented retrieved facts with uncited parametric ETF/mutual-fund knowledge — empirically confirming that valid citation syntax does NOT equal complete factual grounding.
+  - **Scenario C (Diversification & limitations, live preview):** Valid citations `['S1', 'S2']` (`1,258` in / `556` out, `1,412 ms`), but `max_overhead_tokens=420` trimmed chunk 3 while `S2` was a 23-token heading stub (`c000`) and the model cited `[S1, S2]` loosely while drawing diversification limitations from parametric memory (and emitted Markdown `**bold**` markers).
+- **Next Steps:**
+  - Stop cleanly after Phase 4.3. Before Phase 4.4 `/chat` integration: (1) complete human review of priority evergreen docs via `docs/knowledge_base.md`, (2) filter/coalesce tiny heading stubs (`< 40` tokens) and "Additional Information" link lists during chunking, (3) tighten grounded prompt citation enforcement & plain-text discipline, and (4) raise `max_overhead_tokens` slightly (e.g., `520`) or compact metadata keys so 3 chunks fit without losing rank-3 evidence.
+
+---
+
 ## 2026-12-13 — Phase 4.2: Document Processing, Chunking & Local Retrieval Engine Completed
 
 - **Area:** RAG / Knowledge | Backend | Safety | Architecture | Evaluation
