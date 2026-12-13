@@ -200,6 +200,16 @@ class RetrievalFilters(KnowledgeBaseModel):
             "collisions like 'time' do not force irrelevant documents into results."
         ),
     )
+    min_relative_score_ratio: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Optional experimental relative-score floor for secondary hits (rank >= 2) expressed as "
+            "a fraction of the rank-1 BM25 score (e.g., 0.35 drops secondary hits scoring < 35% of "
+            "the top hit). Defaults to None (disabled) so production defaults stay unbiased."
+        ),
+    )
 
 
 class SourceCitation(KnowledgeBaseModel):

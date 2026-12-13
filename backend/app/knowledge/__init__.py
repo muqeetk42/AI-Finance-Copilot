@@ -10,6 +10,28 @@ from app.knowledge.chunking import (
     chunk_loaded_document,
     estimate_token_count,
 )
+from app.knowledge.citations import (
+    build_evidence_only_fallback_text,
+    validate_answer_citations,
+)
+from app.knowledge.context_builder import (
+    build_evidence_context,
+    build_grounded_user_prompt,
+)
+from app.knowledge.grounding_models import (
+    BuiltEvidenceContext,
+    CITATION_FACTUAL_SUPPORT_LIMITATION,
+    CitationValidationReport,
+    CitationValidationStatus,
+    EvidenceContextConfig,
+    EvidenceSourceRecord,
+    GenerationStatus,
+    GroundedAnswerResult,
+    GroundedRateLimitSnapshot,
+    GroundedTokenUsage,
+    HEURISTIC_TOKEN_ESTIMATE_DISCLAIMER,
+    ValidatedCitation,
+)
 from app.knowledge.indexing import LocalBM25Index, compute_catalog_fingerprint
 from app.knowledge.loader import (
     DEFAULT_KNOWLEDGE_DATA_DIR,
@@ -70,12 +92,23 @@ __all__ = [
     "AcquisitionFailureReason",
     "ApplicabilityStatus",
     "BM25Config",
+    "BuiltEvidenceContext",
+    "CITATION_FACTUAL_SUPPORT_LIMITATION",
     "ChunkingConfig",
+    "CitationValidationReport",
+    "CitationValidationStatus",
     "ContentType",
     "DEFAULT_KNOWLEDGE_DATA_DIR",
     "DocumentChunk",
+    "EvidenceContextConfig",
+    "EvidenceSourceRecord",
     "FinancialCategory",
     "FreshnessType",
+    "GenerationStatus",
+    "GroundedAnswerResult",
+    "GroundedRateLimitSnapshot",
+    "GroundedTokenUsage",
+    "HEURISTIC_TOKEN_ESTIMATE_DISCLAIMER",
     "INDIA_ONLY_DOMAINS",
     "IndexResourceMetrics",
     "Jurisdiction",
@@ -99,7 +132,11 @@ __all__ = [
     "SourceCitation",
     "TokenEstimateMethod",
     "US_ONLY_DOMAINS",
+    "ValidatedCitation",
     "ValidationIssue",
+    "build_evidence_context",
+    "build_evidence_only_fallback_text",
+    "build_grounded_user_prompt",
     "chunk_documents",
     "chunk_loaded_document",
     "compute_bm25_document_score",
@@ -114,5 +151,6 @@ __all__ = [
     "normalize_content_for_checksum",
     "resolve_safe_document_path",
     "tokenize_for_bm25",
+    "validate_answer_citations",
     "validate_manifest_and_documents",
 ]

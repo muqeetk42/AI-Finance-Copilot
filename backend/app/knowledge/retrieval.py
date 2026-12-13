@@ -460,6 +460,14 @@ class LocalKnowledgeRetriever:
                 ):
                     continue
 
+            # Optional relative-score cutoff for secondary chunks (rank >= 2) relative to rank-1 score.
+            if (
+                active_filters.min_relative_score_ratio is not None
+                and selected_hits
+                and score < (selected_hits[0].bm25_score * active_filters.min_relative_score_ratio)
+            ):
+                continue
+
             # Deduplicate exact or highly overlapping chunks.
             if chunk.chunk_checksum_sha256 in selected_checksums:
                 continue
