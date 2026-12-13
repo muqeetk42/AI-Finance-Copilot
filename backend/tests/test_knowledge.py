@@ -198,7 +198,12 @@ def test_production_knowledge_base_loads_cleanly_with_all_20_verified_documents(
     in_tax_ay26 = catalog.get_document("incometax-in-salaried-ay2026-27-v1")
     assert in_tax_ay26 is not None
     assert in_tax_ay26.metadata.jurisdiction == Jurisdiction.INDIA
-    assert in_tax_ay26.metadata.is_currently_applicable(date(2026, 12, 12)) is True
+    # Indian AY filing period is not silently equated to statutory effective_from/effective_until:
+    assert in_tax_ay26.metadata.effective_from == "unknown"
+    assert in_tax_ay26.metadata.effective_until == "unknown"
+    assert in_tax_ay26.metadata.matches_requested_tax_year("AY 2026-27") is True
+    assert in_tax_ay26.metadata.matches_requested_tax_year("FY 2025-26") is True
+    assert len(in_tax_ay26.metadata.metadata_review_flags) >= 1
 
 
 # ------------------------------------------------------------------------------

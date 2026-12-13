@@ -481,6 +481,9 @@
         "basis",
         "capital_loss_limit",
         "us_federal_tax"
+      ],
+      "metadata_review_flags": [
+        "IRS page review date is 2026-11-09, but embedded capital gains rate thresholds explicitly state 'For taxable years beginning in 2025' (effective_until=2025-12-31). Eligible only for explicit Tax Year 2025 historical requests; never present as current 2026 regulation."
       ]
     },
     {
@@ -557,6 +560,9 @@
         "standard_deduction",
         "tax_brackets",
         "us_federal_tax"
+      ],
+      "metadata_review_flags": [
+        "IRS overview page states last_updated_date=2026-06-29 without explicit statutory effective_from/effective_until dates; human review required before treating as current statutory guidance."
       ]
     },
     {
@@ -574,7 +580,7 @@
       "publication_date": "2009-11-10",
       "last_updated_date": "unknown",
       "retrieval_date": "2026-12-12",
-      "effective_from": "2009-11-10",
+      "effective_from": "unknown",
       "effective_until": "unknown",
       "version": "1.0.0",
       "content_checksum_sha256": "531efbb879b996d492123dce1fe19599d92b4ee2dc8db1c1cbb53ac8a2f5464e",
@@ -589,7 +595,7 @@
       "usage_and_licensing": "Reserve Bank of India website displays '© Reserve Bank of India. All Rights Reserved.' Original prose is not reproduced verbatim; this document contains concise, original source-grounded educational notes verified against the live RBI FAQ page on 2026-12-12.",
       "known_limitations": [
         "Official RBI FAQ Display Date is 2009-11-10 (historical): legacy references on the source page to BPLR benchmarks, 2–3% floating-rate prepayment charges, and 2009 Section 80C/interest caps are outdated and must NOT be cited as current Indian banking or tax regulations.",
-        "Because effective_until is unknown on this time-sensitive 2009 FAQ, the catalog marks it not currently applicable for regulatory rules while retaining its conceptual loan-mechanics notes for historical/educational context."
+        "Because effective_from and effective_until are unknown on this time-sensitive 2009 FAQ, the catalog marks it not currently applicable for regulatory rules while retaining its conceptual loan-mechanics notes for historical/educational context."
       ],
       "relative_file_path": "rbi/rbi-housing-loans-faq-v1.md",
       "topics": [
@@ -600,6 +606,9 @@
         "amortization",
         "responsible_borrowing",
         "india_banking"
+      ],
+      "metadata_review_flags": [
+        "RBI FAQ Display Date (2009-11-10) is a publication date, not a statutory effective period; effective_from/effective_until set explicitly to 'unknown'. Human review required to verify conceptual loan mechanics separately from superseded 2009 regulatory clauses."
       ]
     },
     {
@@ -617,7 +626,7 @@
       "publication_date": "unknown",
       "last_updated_date": "2023-05-11",
       "retrieval_date": "2026-12-12",
-      "effective_from": "2023-05-11",
+      "effective_from": "unknown",
       "effective_until": "unknown",
       "version": "1.0.0",
       "content_checksum_sha256": "bee183d68cc382fee3a26f48e84062eb8d9db4168e897cdc0a691aea3b327c4b",
@@ -631,7 +640,7 @@
       "usage_and_licensing": "Reserve Bank of India website displays '© Reserve Bank of India. All Rights Reserved.' Original prose is not copied verbatim; contains concise, original source-grounded notes verified against the live RBI FAQ page (Updated as on May 11, 2023) on 2026-12-12.",
       "known_limitations": [
         "Applies strictly to payment cards issued in India under RBI regulation; card rules, contactless thresholds, and fraud liability frameworks differ in other countries.",
-        "Last updated on 2023-05-11 with no stated expiration date (effective_until='unknown'); current transaction limits or circular amendments after May 2023 must be verified against latest RBI Master Directions."
+        "Last updated on 2023-05-11 with unknown statutory effective_from/effective_until bounds; current transaction limits or circular amendments after May 2023 must be verified against latest RBI Master Directions."
       ],
       "relative_file_path": "rbi/rbi-card-transactions-faq-v1.md",
       "topics": [
@@ -641,6 +650,9 @@
         "card_security",
         "fraud_protection",
         "india_banking"
+      ],
+      "metadata_review_flags": [
+        "RBI FAQ update date (2023-05-11) is distinct from statutory circular effective dates; effective_from/effective_until set explicitly to 'unknown' pending human verification against latest RBI Master Directions."
       ]
     },
     {
@@ -737,8 +749,8 @@
       "publication_date": "unknown",
       "last_updated_date": "2026-07-09",
       "retrieval_date": "2026-12-12",
-      "effective_from": "2025-04-01",
-      "effective_until": "2027-03-31",
+      "effective_from": "unknown",
+      "effective_until": "unknown",
       "version": "1.0.0",
       "content_checksum_sha256": "26dff880bfd6d0b0d8b813ef38f46b722a253fb2560ccf07beed88bd2e645c50",
       "source_references": [
@@ -761,6 +773,9 @@
         "itr_forms",
         "capital_gains_heads",
         "tax_jurisdiction"
+      ],
+      "metadata_review_flags": [
+        "An Indian Assessment Year filing window (AY 2026-27) is not equivalent to a statutory effective period; effective_from/effective_until corrected to 'unknown' pending human verification against Finance Act provisions."
       ]
     },
     {
@@ -778,8 +793,8 @@
       "publication_date": "unknown",
       "last_updated_date": "2026-06-30",
       "retrieval_date": "2026-12-12",
-      "effective_from": "2025-04-01",
-      "effective_until": "2027-03-31",
+      "effective_from": "unknown",
+      "effective_until": "unknown",
       "version": "1.0.0",
       "content_checksum_sha256": "8f0f52b35c43c837356956a541f80905d74d815d7c7f2a7eb79c0f6e35b731c0",
       "source_references": [
@@ -801,6 +816,9 @@
         "non_resident_indian",
         "tax_jurisdiction",
         "india_income_tax"
+      ],
+      "metadata_review_flags": [
+        "An Indian Assessment Year filing window (AY 2026-27) is not equivalent to a statutory effective period (e.g., Section 6(1A) took effect from AY 2021-22); effective_from/effective_until corrected to 'unknown' pending human verification."
       ]
     }
   ],

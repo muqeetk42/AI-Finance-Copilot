@@ -130,6 +130,20 @@ class ReviewStatus(str, Enum):
     REJECTED = "rejected"
 
 
+class ApplicabilityStatus(str, Enum):
+    """Granular temporal applicability classification separating current, historical, and unknown rules."""
+
+    CURRENT_EVERGREEN = "current_evergreen"
+    CURRENT_REGULATORY = "current_regulatory"
+    TAX_YEAR_MATCH_UNKNOWN_EFFECTIVE_DATES = "tax_year_match_unknown_effective_dates"
+    HISTORICAL_TAX_YEAR_MATCH = "historical_tax_year_match"
+    EXPIRED = "expired"
+    SUPERSEDED = "superseded"
+    REJECTED = "rejected"
+    UNKNOWN_EFFECTIVE_PERIOD = "unknown_effective_period"
+    NOT_YET_EFFECTIVE = "not_yet_effective"
+
+
 class AcquisitionFailureReason(str, Enum):
     """Explicit classification when an authoritative source cannot be acquired cleanly."""
 
@@ -338,6 +352,13 @@ class KnowledgeDocumentMetadata(KnowledgeBaseModel):
         default=None,
         description="Preserves documented differences between authoritative sources for human review.",
     )
+    metadata_review_flags: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Explicit flags noting ambiguous dates, filing-vs-effective-period distinctions, "
+            "or historical caveats requiring human verification rather than silent inference."
+        ),
+    )
 
     # --- Field-level strict parsers ---
 
@@ -540,6 +561,95 @@ class KnowledgeDocumentMetadata(KnowledgeBaseModel):
             self.effective_until,
             self.applicable_tax_or_financial_year.lower(),
         )
+
+    def matches_requested_tax_year(self, requested_year: str) -> bool:
+        """Match an explicitly requested tax/financial/assessment year against document metadata.
+
+        Supports exact normalized matches and structured year forms such as:
+        - `"2025"` / `"Tax Year 2025"` -> matches `"Tax Year 2025"`
+        - `"AY 2026-27"` / `"AY 2026-2027"` / `"FY 2025-26"` -> matches `"AY 2026-27 (FY 2025-26)"`
+        Does NOT match `"unknown"` or `"not_applicable"`.
+        """
+        doc_year_raw = self.applicable_tax_or_financial_year.strip().lower()
+        req_raw = requested_year.strip().lower()
+        if not req_raw or doc_year_raw in {"unknown", "not_applicable"}:
+            return False
+
+        # Normalize hyphen/whitespace spacing for direct substring/canonical equality.
+        doc_norm = re.sub(r"\s+", " ", doc_year_raw)
+        req_norm = re.sub(r"\s+", " ", req_raw)
+        if req_norm == doc_norm:
+            return True
+
+        # Extract canonical AY/FY pairs (expanding 2-digit end years, e.g., 2026-27 <-> 2026-2027).
+        def _extract_tagged_years(text: str) -> set[str]:
+            tokens: set[str] = set()
+            for prefix, start_yr, end_yr in re.findall(
+                r"\b(ay|fy)\s*(20\d{2})\s*[-/]\s*(\d{2,4})\b", text
+            ):
+                end_full = end_yr if len(end_yr) == 4 else f"{start_yr[:2]}{end_yr}"
+                tokens.add(f"{prefix} {start_yr}-{end_full}")
+            for full_yr in re.findall(r"\btax\s*year\s*(20\d{2})\b", text):
+                tokens.add(f"ty {full_yr}")
+            # Standalone 4-digit calendar year match (only when text isn't strictly an AY/FY range).
+            if not re.search(r"\b(?:ay|fy)\s*20\d{2}", text):
+                for bare_yr in re.findall(r"\b(20\d{2})\b", text):
+                    tokens.add(f"ty {bare_yr}")
+            return tokens
+
+        doc_tokens = _extract_tagged_years(doc_norm)
+        req_tokens = _extract_tagged_years(req_norm)
+        return bool(doc_tokens and req_tokens and doc_tokens.intersection(req_tokens))
+
+    def evaluate_applicability(
+        self,
+        *,
+        as_of: date | None = None,
+        requested_tax_year: str | None = None,
+    ) -> ApplicabilityStatus:
+        """Classify temporal applicability cleanly across current, historical, and unknown dates.
+
+        Governance Guarantees (Phase 4.2):
+        - Superseded or rejected documents are ALWAYS excluded regardless of query year.
+        - Historical tax-year documents (e.g., Tax Year 2025) remain eligible ONLY when the
+          caller explicitly requests that historical year (`HISTORICAL_TAX_YEAR_MATCH`), and
+          are NEVER presented as current regulation.
+        - Indian AY/FY portal documents whose statutory effective dates are `"unknown"` match
+          explicit AY/FY requests (`TAX_YEAR_MATCH_UNKNOWN_EFFECTIVE_DATES`) with an explicit
+          human-review notice rather than fabricating effective_from/effective_until dates.
+        """
+        reference_date = as_of or date.today()
+        if self.review_status == ReviewStatus.REJECTED:
+            return ApplicabilityStatus.REJECTED
+        if self.review_status == ReviewStatus.SUPERSEDED:
+            return ApplicabilityStatus.SUPERSEDED
+        if self.review_status == ReviewStatus.EXPIRED:
+            return ApplicabilityStatus.EXPIRED
+
+        if self.freshness_type == FreshnessType.EVERGREEN:
+            if self.is_expired(reference_date):
+                return ApplicabilityStatus.EXPIRED
+            return ApplicabilityStatus.CURRENT_EVERGREEN
+
+        # Time-sensitive regulatory document evaluation.
+        if requested_tax_year and self.matches_requested_tax_year(requested_tax_year):
+            if self.is_expired(reference_date):
+                return ApplicabilityStatus.HISTORICAL_TAX_YEAR_MATCH
+            if (
+                isinstance(self.effective_from, date)
+                and isinstance(self.effective_until, date)
+                and self.effective_from <= reference_date <= self.effective_until
+            ):
+                return ApplicabilityStatus.CURRENT_REGULATORY
+            return ApplicabilityStatus.TAX_YEAR_MATCH_UNKNOWN_EFFECTIVE_DATES
+
+        if self.is_expired(reference_date):
+            return ApplicabilityStatus.EXPIRED
+        if not isinstance(self.effective_from, date) or not isinstance(self.effective_until, date):
+            return ApplicabilityStatus.UNKNOWN_EFFECTIVE_PERIOD
+        if self.effective_from > reference_date:
+            return ApplicabilityStatus.NOT_YET_EFFECTIVE
+        return ApplicabilityStatus.CURRENT_REGULATORY
 
 
 class SourceAcquisitionFailure(KnowledgeBaseModel):

@@ -369,6 +369,15 @@ def validate_manifest_and_documents(
                     message=f"Authoritative source disagreement flagged for human review: {doc_meta.source_disagreement_note}",
                 )
             )
+        for review_flag in doc_meta.metadata_review_flags:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    code="metadata_review_flagged",
+                    document_id=doc_meta.document_id,
+                    message=review_flag,
+                )
+            )
 
     # Detect duplicate content across distinct document IDs.
     duplicate_content_groups = [
