@@ -18,6 +18,26 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-12 — Phase 4.1: Authoritative Financial Knowledge Base Foundation Completed
+
+- **Area:** RAG / Knowledge | Backend | Safety | Architecture
+- **Decision / Change:**
+  - Built the standalone, local-only knowledge management layer inside `backend/app/knowledge/` (`__init__.py`, `models.py`, `validation.py`, `loader.py`, `catalog.py`) completely decoupled from Groq, FastAPI routes, financial calculators, tools, embeddings, and vector databases (verified by AST isolation tests).
+  - Enforced strict Pydantic metadata schemas (`KnowledgeDocumentMetadata`, `KnowledgeManifest`, `SourceAcquisitionFailure`, `KnowledgeValidationReport`) with approved-domain allowlisting (`investor.gov`, `irs.gov`, `rbi.org.in`, `investor.sebi.gov.in`, `incometax.gov.in`), sovereign jurisdiction boundaries (`incometax.gov.in -> in`, `irs.gov -> us`, currency symbols never establish jurisdiction), explicit `"unknown"` / `"not_applicable"` dates (never silently inferred from retrieval date), conservative time-sensitive expiration/applicability rules, canonical LF SHA-256 checksums, bounded document sizes (`80` chars – `128 KB`), duplicate ID/content checks, historical version lineage (`supersedes_document_id`), and strict path-traversal rejection.
+  - Acquired, cleaned, and organized **20 substantive authoritative documents** (`66,367` bytes / `64.81 KB`) in `backend/data/knowledge/` covering all 14 taxonomy categories across all 5 official publishers: 11 US SEC Investor.gov + 3 US IRS public-domain cleaned HTML excerpts (`17 U.S.C. § 105`), and 6 copyright-respecting original source-grounded notes verified live against RBI (`2`), SEBI (`2`), and Income Tax Department of India AY 2026-27 (`2`). All 20 documents are marked honestly as `pending_human_review` (zero false human-approval claims).
+  - Transparently logged **3 unacquired non-HTML official sources** (`RBI BasicBanking.aspx` PDF comic, `RBI fame.aspx` PDF booklets, `SEBI stock-market-guru-scams.html` 139-char media container) in `manifest.json -> acquisition_failures` without fabricating a single word.
+  - Added standalone offline validation CLI (`backend/scripts/validate_knowledge_base.py`), comprehensive offline test suite (`backend/tests/test_knowledge.py`), and architecture documentation (`docs/knowledge_base.md`).
+- **Rationale:**
+  - Directly prepares grounded, jurisdiction-aware, freshness-audited authoritative knowledge targeting Phase 3.5's observed weaknesses (`INV-01` index fund vs. ETF wrapper nuance, `TAX-01` India/US jurisdiction and tax-year terminology, fraud red flags, inflation risk, and responsible borrowing) without prematurely coupling RAG or vector stores into `/chat`.
+  - Storing source-grounded notes for copyrighted Indian portals (`© Reserve Bank of India`, SEBI, Income Tax India) and cleaned excerpts for U.S. federal public-domain pages balances legal compliance with verifiable source traceability.
+- **Safety / Reliability Impact:**
+  - Real-world freshness governance verified on live data: `irs-capital-gains-topic409-v1` states `"For taxable years beginning in 2025"` (`effective_until=2025-12-31`), so the validator flags it as **expired** on `2026-12-12` despite its `2026-11-09` page review date; `rbi-housing-loans-faq-v1` (`2009-11-10`, `effective_until=unknown`) is conservatively excluded from `currently_applicable` so 2009 BPLR/tax caps are never cited as current rules; `incometax-in-*-ay2026-27-v1` (`2025-04-01..2027-03-31`) validate as currently applicable for India `AY 2026-27`.
+  - Zero live Groq requests, zero modifications to `/chat`, frontend, calculators, tools, or Phase 3.5 benchmark datasets.
+- **Next Steps:**
+  - Stop cleanly after Phase 4.1. Perform human review of acquired documents before promoting selected records from `pending_human_review` to `approved`, then design Phase 4.2 (deterministic chunking, citation metadata preservation, and jurisdiction/freshness-filtered local retrieval).
+
+---
+
 ## 2026-12-12 — Phase 3.5: Financial Accuracy, Intelligence & Reliability Benchmarking Completed
 
 - **Area:** LLM | Finance Math | Tools | Safety | Backend | Evaluation
