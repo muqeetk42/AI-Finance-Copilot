@@ -18,6 +18,27 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-13 — Phase 4.2: Document Processing, Chunking & Local Retrieval Engine Completed
+
+- **Area:** RAG / Knowledge | Backend | Safety | Architecture | Evaluation
+- **Decision / Change:**
+  - **Pre-Integration Metadata Governance Corrections (`models.py`, `validation.py`, `manifest.json`):** Added `ApplicabilityStatus` enum, `metadata_review_flags`, `matches_requested_tax_year()`, and `evaluate_applicability(as_of, requested_tax_year)`. Corrected inferred statutory effective dates to explicit `"unknown"` on `incometax-in-salaried-ay2026-27-v1`, `incometax-in-non-resident-ay2026-27-v1` (Indian AY filing period != statutory effective period), `rbi-housing-loans-faq-v1` (`2009-11-10` display date != statutory period), and `rbi-card-transactions-faq-v1` (`2023-05-11` update date != statutory period), and added explicit `metadata_review_flags` across all 6 time-sensitive documents without altering any stored `.md` document body or SHA-256 checksum. All 20 documents remain honestly in `pending_human_review`.
+  - **Deterministic Heading-Aware Chunking (`backend/app/knowledge/chunking.py`):** Implemented Markdown heading-stack chunking (`250–400` est. token target, `hard_max_tokens=450`, `overlap_tokens=40`, `max_chunks_per_document=100`, lead-in-paragraph + list binding, sentence-split fallback, heuristic token count labeled distinctly from model tokenizers, exact 1-based line ranges, stable deterministic `chunk_id`, corpus deduplication, and `untrusted_reference_data=True`). On the 20-doc corpus (`66,367` bytes), produces `65` chunks (`min=23`, `avg=266.62`, `max=415` est. tokens, `0` duplicates).
+  - **Pure-Python Okapi BM25 & In-Memory Indexing (`ranking.py`, `indexing.py`):** Built a zero-new-dependency Okapi BM25 engine (`k1=1.5`, `b=0.75`, Unicode NFKC normalization, financial term normalization such as `401(k)->401k` and `AY 2026-27->ay 2026 2027`, negation preservation for `not/no/without/never/before/after`, deterministic tie-breaking, and SHA-256 catalog fingerprint rebuild detection). Corpus index metrics: `1,765` normalized terms, `~105 ms` build time, `~1.27 MB` (`1,330,714` bytes) estimated incremental RAM.
+  - **Metadata-First Local Retriever (`retrieval.py`, `retrieval_models.py`):** Implemented `LocalKnowledgeRetriever` enforcing `RetrievalPolicy.STRICT` (default, approved-only) vs. `RetrievalPolicy.DEVELOPMENT_PREVIEW` (clearly flagged unreviewed preview), strict jurisdiction isolation (`None -> jurisdiction_neutral` only; `$`/`₹` never infer jurisdiction), explicit tax-year filtering (enabling historical Tax Year 2025 retrieval marked `is_historical=True` while excluding expired/superseded docs from current 2026 queries), live-price and unsupported-jurisdiction guardrails, classic IR `minimum_should_match` informative query-term coverage (`>= 2` terms & `>= 20%` on `>= 4`-term queries), Jaccard overlap pruning (`>= 0.72`), and `400–700` estimated context-token budgeting (`max_context_tokens=650`).
+  - **Offline Benchmark, CLI, Tests & Checklist:** Created a 21-query labelled retrieval benchmark (`backend/evaluations/knowledge_retrieval_benchmark.json`: `10` dev + `11` held-out), offline runner (`backend/scripts/test_knowledge_retrieval.py`), 17 new offline unit/governance/security tests (`backend/tests/test_retrieval.py`), and the complete 20-document Human-Review Checklist in `docs/knowledge_base.md`.
+- **Rationale:**
+  - Keeps retrieval fast (`0.549 ms` avg latency), deterministic, transparent, zero-cost, and laptop-friendly without introducing embeddings, vector databases, or heavy frameworks on a `64.81 KB` curated corpus.
+  - Enforcing metadata eligibility strictly before BM25 scoring guarantees zero cross-jurisdiction leakage, zero unreviewed leakage in `STRICT` mode, and honest historical vs. current regulatory boundaries.
+- **Safety / Reliability Impact:**
+  - **Offline Benchmark Results (21 queries, `top_k=3`, `max_context_tokens=650`):** Overall `Hit@3=100.00%`, `P@3=83.33%`, `R@3=100.00%`, `MRR=0.9643`, `Guardrails=100.00% (7/7)`, `Jurisdiction Compliance=100.00%`, `Review-Status Compliance=100.00%`, `Date-Filter Compliance=100.00%`, `avg_latency=0.549 ms`, `avg_ctx=556.6 tokens (max 649)`.
+  - **Observed Lexical Limitations (Documented Honestly):** On `RET-Q04` (active vs. passive investing), `sec-mutual-funds-v1` outranked `sec-index-funds-v1` (`29.86` vs. `26.67`) due to shared frequency of `"fund"`/`"actively managed"`, lowering dev `MRR` to `0.9500`; and tangential secondary chunks sharing >= 2 domain terms yielded `P@3=80.00%` (dev) / `91.67%` (held-out). Pure lexical BM25 also remains sensitive to out-of-vocabulary synonyms (e.g., `"stock split"` vs. `"corporate action"`).
+  - **Regressions:** `135/135` backend `pytest` tests passing (including 17 new retrieval/security tests and AST zero-network/zero-LLM audit), `9/9` frontend Node tests passing, `tsc --noEmit` passing, `0` live Groq calls, `0` changes to `/chat`, frontend, calculators, or tools.
+- **Next Steps:**
+  - Stop cleanly after Phase 4.2. Complete manual human review of priority documents via the `docs/knowledge_base.md` checklist before integrating grounded RAG retrieval + inline citations into GPT-OSS 120B in Phase 4.3.
+
+---
+
 ## 2026-12-12 — Phase 4.1: Authoritative Financial Knowledge Base Foundation Completed
 
 - **Area:** RAG / Knowledge | Backend | Safety | Architecture
