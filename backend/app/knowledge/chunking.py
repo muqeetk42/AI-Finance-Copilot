@@ -47,6 +47,117 @@ LIST_ITEM_PATTERN = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 # Conservative sentence splitter for oversized single paragraphs.
 SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(₹$€£])")
 
+# Standard navigation / external-link directory section titles (case-insensitive exact match).
+NAVIGATION_DIRECTORY_HEADINGS: frozenset[str] = frozenset(
+    {
+        "additional information",
+        "related links",
+        "related resources",
+        "further reading",
+        "external links",
+        "see also",
+    }
+)
+
+# Detects short bulletin / brochure / quiz / website promo-card pointer lines lacking substantive definitions.
+DIRECTORY_POINTER_PATTERN = re.compile(
+    r"(?:investor\s+bulletin|pdf\s+brochure|read\s+this\s+pdf|investing\s+quiz|"
+    r"how\s+to\s+read\s+a\s+|test\s+your\s+knowledge|for\s+more\s+information\s*,?\s*see|"
+    r"^learn\s+(?:why|how|more\s+about)\b)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_heading_key(text: str) -> str:
+    """Normalize a heading or jump-link line for exact in-page TOC comparison."""
+    return re.sub(r"\s+", " ", text.strip().rstrip(":")).lower()
+
+
+def _is_in_page_toc_fragment(
+    section: _ParsedSection,
+    later_heading_keys: set[str],
+) -> bool:
+    """Return True when a section is strictly an in-page table-of-contents jump-link stub.
+
+    Never discards short declarative financial definitions or warnings (such as
+    `Note: Net short-term capital gains are subject to taxation...`): requires EVERY
+    non-empty line in the section to match a subsequent heading in the same document
+    and contain zero declarative sentences ending in a period.
+    """
+    non_empty_lines = [
+        line.strip()
+        for blk in section.blocks
+        for line in blk.text.split("\n")
+        if line.strip()
+    ]
+    if not non_empty_lines:
+        return True
+    # Any declarative sentence ending with a period is substantive content, never a TOC stub.
+    if any(line.endswith(".") for line in non_empty_lines):
+        return False
+    return all(_normalize_heading_key(line) in later_heading_keys for line in non_empty_lines)
+
+
+def _is_navigation_or_link_directory_section(section: _ParsedSection) -> bool:
+    """Return True when a section is an external link-directory, quiz card, or brochure teaser block.
+
+    Preserves all substantive definitions, rules, qualifications, and warnings:
+    - Case 1: Section sits under a navigation heading (`Additional Information`, `Related Links`, etc.)
+      and >= 50% of its blocks are bulletin/brochure/quiz pointers or bare link titles.
+    - Case 2: Section is a standalone website promo/quiz/brochure teaser card where EVERY block
+      is a short call-to-action pointer (`<= 35` words matching `DIRECTORY_POINTER_PATTERN`, e.g.,
+      `"Test your knowledge..."`, `"Read this PDF brochure..."`, `"Learn why ..."`).
+    """
+    if not section.blocks:
+        return True
+
+    has_nav_heading = any(
+        _normalize_heading_key(part) in NAVIGATION_DIRECTORY_HEADINGS
+        for part in section.section_path
+    )
+
+    directory_like_blocks = 0
+    strict_cta_pointer_blocks = 0
+    for blk in section.blocks:
+        text = blk.text.strip()
+        word_count = len(text.split())
+        matches_pointer = bool(DIRECTORY_POINTER_PATTERN.search(text))
+        if matches_pointer:
+            directory_like_blocks += 1
+            if word_count <= 35:
+                strict_cta_pointer_blocks += 1
+        elif word_count <= 20 and not text.endswith("."):
+            # Bare title-case link label without a sentence period.
+            directory_like_blocks += 1
+
+    if has_nav_heading and (directory_like_blocks / len(section.blocks)) >= 0.50:
+        return True
+
+    # Standalone website promo card / quiz teaser (1-2 short CTA blocks, zero explanatory prose).
+    if len(section.blocks) <= 2 and strict_cta_pointer_blocks == len(section.blocks):
+        return True
+
+    return False
+
+
+def _filter_non_substantive_sections(
+    sections: Sequence[_ParsedSection],
+) -> list[_ParsedSection]:
+    """Exclude pure in-page TOC stubs and navigation/link-directory sections before coalescing."""
+    filtered: list[_ParsedSection] = []
+    for idx, section in enumerate(sections):
+        later_heading_keys = {
+            _normalize_heading_key(part)
+            for later in sections[idx + 1 :]
+            for part in later.section_path
+        }
+        if _is_in_page_toc_fragment(section, later_heading_keys):
+            continue
+        if _is_navigation_or_link_directory_section(section):
+            continue
+        filtered.append(section)
+    return filtered
+
 
 def estimate_token_count(text: str) -> int:
     """Return a conservative heuristic token approximation (NOT an exact BPE tokenizer).
@@ -368,8 +479,34 @@ def _build_section_chunks(
     effective_hard_max = max(effective_max, config.hard_max_tokens - header_overhead)
 
     bound_blocks = _bind_lead_in_paragraphs_with_lists(section.blocks, max_tokens=effective_max)
+
+    # Prevent short introductory paragraphs (< 65 est. tokens) from being stranded as tiny
+    # standalone chunks right before an oversized block by joining them prior to sentence splitting.
+    smoothed_blocks: list[_RawBlock] = []
+    blk_idx = 0
+    while blk_idx < len(bound_blocks):
+        cur_blk = bound_blocks[blk_idx]
+        if (
+            blk_idx + 1 < len(bound_blocks)
+            and estimate_token_count(cur_blk.text) < 65
+            and estimate_token_count(bound_blocks[blk_idx + 1].text) > effective_max
+        ):
+            nxt_blk = bound_blocks[blk_idx + 1]
+            smoothed_blocks.append(
+                _RawBlock(
+                    text=f"{cur_blk.text}\n\n{nxt_blk.text}",
+                    start_line=cur_blk.start_line,
+                    end_line=nxt_blk.end_line,
+                    is_list=nxt_blk.is_list,
+                )
+            )
+            blk_idx += 2
+            continue
+        smoothed_blocks.append(cur_blk)
+        blk_idx += 1
+
     atomic_blocks: list[_RawBlock] = []
-    for block in bound_blocks:
+    for block in smoothed_blocks:
         atomic_blocks.extend(
             _split_oversized_block_by_sentences(
                 block,
@@ -410,6 +547,25 @@ def _build_section_chunks(
             acc_blocks.append(block)
 
     _emit_accumulated()
+
+    # Coalesce a tiny trailing fragment (< 60 est. tokens, e.g., an important closing Note)
+    # onto the previous chunk of the SAME section whenever combined size fits `hard_max_tokens`,
+    # preserving every word of the qualification plus its exact end_line provenance.
+    if len(chunks_raw) >= 2:
+        prev_text, prev_start, _ = chunks_raw[-2]
+        last_text, _, last_end = chunks_raw[-1]
+        if estimate_token_count(last_text) < 60:
+            # Strip duplicate header prefix from trailing fragment before joining.
+            last_body = (
+                last_text[len(header_line_text) :].strip()
+                if last_text.startswith(header_line_text)
+                else last_text
+            )
+            merged_tail = f"{prev_text}\n\n{last_body}"
+            if estimate_token_count(merged_tail) <= config.hard_max_tokens:
+                chunks_raw[-2] = (merged_tail, prev_start, last_end)
+                chunks_raw.pop()
+
     return chunks_raw
 
 
@@ -425,11 +581,13 @@ def chunk_loaded_document(
     """
     active_config = config or ChunkingConfig()
     meta = document.metadata
+    raw_sections = _parse_markdown_into_sections(
+        content=document.content,
+        fallback_title=meta.title,
+    )
+    substantive_sections = _filter_non_substantive_sections(raw_sections)
     parsed_sections = _coalesce_short_sections(
-        _parse_markdown_into_sections(
-            content=document.content,
-            fallback_title=meta.title,
-        ),
+        substantive_sections,
         active_config,
     )
 

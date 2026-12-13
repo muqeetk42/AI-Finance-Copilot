@@ -1,10 +1,10 @@
-"""Pydantic data models defining the Finance Copilot OpenAPI contract (Phase 3.4B).
+"""Pydantic data models defining the Finance Copilot OpenAPI contract (Phase 4.5).
 
-Backward-compatibly extends `HealthResponse` and `ChatResponse` with structured
-deterministic financial calculation outputs, provenance flags, deterministic
-fallback summaries, partial/total tool failure records, inference request counts,
-and sanitized rate-limit snapshots while preserving every Phase 2.4 request and
-response field unchanged.
+Backward-compatibly extends `HealthResponse` and `ChatResponse` with deterministic
+query routing metadata, metadata-first RAG retrieval & generation statuses,
+backend-validated knowledge citations (kept strictly separate from deterministic
+Decimal calculations), governance/review/historical warnings, clarification fields,
+and evidence-only fallback flags while preserving every Phase 1–3.4B field unchanged.
 """
 
 from datetime import datetime
@@ -21,11 +21,16 @@ MAX_ASSISTANT_HISTORY_MESSAGE_CHARS: int = 6000
 MAX_HISTORY_ITEMS_ACCEPTED: int = 20
 MAX_TOTAL_REQUEST_CHARS: int = 20000
 
-# Explicit lifecycle labels distinguishing AI prose from deterministic fallback or failures.
+# Explicit lifecycle labels distinguishing AI prose from deterministic fallbacks,
+# clarifications, knowledge limitations, or failures.
 ExplanationStatus = Literal[
     "ai_generated",
     "ai_truncated",
     "deterministic_fallback",
+    "clarification_required",
+    "unsupported_request",
+    "insufficient_evidence",
+    "evidence_only_fallback",
     "mock",
     "failed",
 ]
@@ -33,9 +38,22 @@ ExplanationStatus = Literal[
 ExplanationSource = Literal[
     "llm",
     "deterministic_formatter",
+    "deterministic_router",
+    "knowledge_fallback",
     "mock",
     "none",
 ]
+
+QueryRouteLiteral = Literal[
+    "direct_llm",
+    "financial_tools",
+    "knowledge_retrieval",
+    "combined",
+    "clarification_required",
+    "unsupported_request",
+]
+
+KnowledgePolicyLiteral = Literal["strict", "development_preview"]
 
 
 class HealthResponse(BaseModel):
@@ -69,6 +87,21 @@ class HealthResponse(BaseModel):
         default=True,
         description="True when native deterministic financial calculators are enabled for /chat.",
     )
+    intelligent_routing_enabled: bool = Field(
+        default=False,
+        description="True when Phase 4.5 deterministic query routing is enabled on /chat.",
+    )
+    knowledge_retrieval_enabled: bool = Field(
+        default=False,
+        description="True when metadata-first local BM25 knowledge retrieval (RAG) is enabled.",
+    )
+    knowledge_retrieval_policy: KnowledgePolicyLiteral = Field(
+        default="strict",
+        description=(
+            "Active server-side knowledge governance policy ('strict' default; "
+            "'development_preview' permitted only via explicit non-production server opt-in)."
+        ),
+    )
 
 
 class ConversationHistoryMessage(BaseModel):
@@ -78,6 +111,8 @@ class ConversationHistoryMessage(BaseModel):
     `developer`, `tool`, and `function` roles are rejected with HTTP 422 so clients
     can never spoof calculator outputs or override the backend financial system prompt.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     role: Literal["user", "assistant"] = Field(
         ...,
@@ -110,7 +145,13 @@ class ConversationHistoryMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """Validated user prompt and optional prior conversation history sent to `POST /chat`."""
+    """Validated user prompt and optional prior conversation history sent to `POST /chat`.
+
+    Rejects extra client fields (`extra='forbid'`) so callers can never pass
+    unauthorized governance overrides such as `retrieval_policy='development_preview'`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     message: str = Field(
         ...,
@@ -213,6 +254,88 @@ class ChatCalculationItem(BaseModel):
     error: ToolErrorDetail | None = Field(
         default=None,
         description="Sanitized structured error details populated only when status == 'error'.",
+    )
+
+
+class ChatKnowledgeCitation(BaseModel):
+    """Backend-resolved knowledge source citation or retrieved evidence record.
+
+    All fields (including `canonical_source_url`, `jurisdiction`, `review_status`,
+    and dates) are resolved exclusively from validated backend catalog metadata —
+    never extracted from arbitrary model-generated text.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str = Field(
+        ...,
+        description="Backend-assigned inline source identifier (e.g., 'S1', 'S2').",
+    )
+    document_id: str = Field(..., description="Unique catalog document identifier.")
+    document_title: str = Field(..., description="Official document title.")
+    document_version: str = Field(..., description="Version identifier of the stored document.")
+    chunk_id: str = Field(..., description="Stable chunk identifier within the local BM25 index.")
+    publisher: str = Field(..., description="Authoritative publishing institution.")
+    canonical_source_url: str = Field(
+        ...,
+        description="Canonical HTTPS source URL resolved strictly from backend catalog metadata.",
+    )
+    heading: str = Field(..., description="Nearest Markdown heading for the retrieved chunk.")
+    section_path: list[str] = Field(
+        default_factory=list,
+        description="Heading hierarchy path within the source document.",
+    )
+    start_line: int = Field(..., ge=1, description="1-based starting line in the stored document.")
+    end_line: int = Field(..., ge=1, description="1-based ending line in the stored document.")
+    source_location: str = Field(
+        ...,
+        description="Human-readable section and line-range reference.",
+    )
+    jurisdiction: str = Field(
+        ...,
+        description="Applicable jurisdiction ('in', 'us', or 'jurisdiction_neutral').",
+    )
+    applicable_tax_or_financial_year: str = Field(
+        ...,
+        description="Explicit tax/assessment/financial year or 'not_applicable'.",
+    )
+    publication_date: str = Field(..., description="ISO publication date or 'unknown'.")
+    last_updated_date: str = Field(..., description="ISO last-updated date or 'unknown'.")
+    retrieval_date: str = Field(..., description="ISO date when the source was retrieved locally.")
+    effective_from: str = Field(..., description="ISO effective-from date, 'unknown', or 'not_applicable'.")
+    effective_until: str = Field(..., description="ISO effective-until date, 'unknown', or 'not_applicable'.")
+    review_status: str = Field(
+        ...,
+        description="Document governance review status ('approved', 'pending_human_review', etc.).",
+    )
+    applicability_status: str = Field(
+        ...,
+        description="Temporal applicability classification (evergreen, current, historical, etc.).",
+    )
+    is_historical: bool = Field(
+        default=False,
+        description="True when the source matches an explicitly requested past tax year.",
+    )
+    is_preview_unreviewed: bool = Field(
+        default=False,
+        description="True when the source is in 'pending_human_review' development-preview status.",
+    )
+    freshness_warning: str | None = Field(
+        default=None,
+        description="Explicit historical or unknown-effective-date temporal warning when applicable.",
+    )
+    citation_count_in_answer: int = Field(
+        default=0,
+        ge=0,
+        description="Number of validated inline citations to this source in the AI explanation.",
+    )
+    is_cited: bool = Field(
+        default=False,
+        description="True when this retrieved source was explicitly cited in the validated answer.",
+    )
+    excerpt: str | None = Field(
+        default=None,
+        description="Optional bounded reference excerpt surfaced on evidence-only fallbacks.",
     )
 
 
@@ -337,6 +460,117 @@ class ChatResponse(BaseModel):
     rate_limit_info: RateLimitSnapshot | None = Field(
         default=None,
         description="Latest sanitized provider rate-limit header snapshot when available.",
+    )
+
+    # --- Phase 4.5 Backward-Compatible Query Routing, RAG & Citation Governance Fields ---
+    intelligent_routing_enabled: bool = Field(
+        default=False,
+        description="True when deterministic query routing handled this chat turn.",
+    )
+    knowledge_retrieval_enabled: bool = Field(
+        default=False,
+        description="True when metadata-first local knowledge retrieval was enabled for this turn.",
+    )
+    query_route: QueryRouteLiteral | None = Field(
+        default=None,
+        description="Selected deterministic query route when intelligent routing is active.",
+    )
+    routing_reason_code: str | None = Field(
+        default=None,
+        description="Stable deterministic reason code explaining the selected route.",
+    )
+    retrieval_policy: KnowledgePolicyLiteral | None = Field(
+        default=None,
+        description="Server-enforced knowledge governance policy ('strict' or 'development_preview').",
+    )
+    retrieval_status: str | None = Field(
+        default=None,
+        description="Local retriever outcome ('evidence_found', 'insufficient_evidence', 'clarification_required', 'retrieval_error').",
+    )
+    generation_status: str | None = Field(
+        default=None,
+        description="Grounded generation outcome ('grounded_answer_generated', 'evidence_only_fallback', 'insufficient_evidence', etc.).",
+    )
+    knowledge_citations: list[ChatKnowledgeCitation] = Field(
+        default_factory=list,
+        description=(
+            "Backend-validated cited knowledge sources referenced in the explanation. "
+            "Kept strictly separate from `calculations`."
+        ),
+    )
+    retrieved_evidence_sources: list[ChatKnowledgeCitation] = Field(
+        default_factory=list,
+        description=(
+            "All backend-retrieved evidence records for this turn (including uncited chunks "
+            "and sources displayed during evidence-only fallback)."
+        ),
+    )
+    retrieved_source_ids: list[str] = Field(
+        default_factory=list,
+        description="Backend-assigned source identifiers retrieved for this turn (e.g., ['S1', 'S2']).",
+    )
+    cited_source_ids: list[str] = Field(
+        default_factory=list,
+        description="Validated source identifiers explicitly cited inside the AI answer.",
+    )
+    citation_validation_status: str | None = Field(
+        default=None,
+        description="Post-generation citation check outcome ('valid', 'missing_citations', 'invalid_or_fabricated_citations', 'not_applicable').",
+    )
+    citations_verify_factual_accuracy: Literal[False] = Field(
+        default=False,
+        description=(
+            "Always False: valid [S#] syntax proves only that retrieved source IDs were referenced, "
+            "NOT semantic factual entailment or current legal validity."
+        ),
+    )
+    evidence_jurisdictions: list[str] = Field(
+        default_factory=list,
+        description="Distinct jurisdictions represented across retrieved knowledge evidence.",
+    )
+    evidence_applicable_dates: list[dict[str, str]] = Field(
+        default_factory=list,
+        description="Per-source temporal and review-status metadata summary for retrieved evidence.",
+    )
+    knowledge_notices: list[str] = Field(
+        default_factory=list,
+        description="Explicit governance, preview, historical, and shared-budget notices.",
+    )
+    contains_unreviewed_preview_evidence: bool = Field(
+        default=False,
+        description="True when any retrieved or cited source is in 'pending_human_review' status.",
+    )
+    contains_historical_evidence: bool = Field(
+        default=False,
+        description="True when any retrieved or cited source is an archived historical tax-year reference.",
+    )
+    approved_for_production_use: bool = Field(
+        default=False,
+        description="True only when STRICT policy grounded the response exclusively with human-approved sources.",
+    )
+    missing_information_fields: list[str] = Field(
+        default_factory=list,
+        description="Required jurisdiction, tax-year, or calculator fields requested on clarification turns.",
+    )
+    clarification_reason: str | None = Field(
+        default=None,
+        description="Deterministic explanation of why clarification is required before answering.",
+    )
+    knowledge_limitation_reason: str | None = Field(
+        default=None,
+        description="Explicit explanation of capability boundaries, disabled retrieval, or insufficient evidence.",
+    )
+    is_evidence_only_fallback: bool = Field(
+        default=False,
+        description="True when AI synthesis failed/was rejected and verbatim backend evidence is shown instead.",
+    )
+    calculation_summary_text: str | None = Field(
+        default=None,
+        description="On COMBINED turns, the deterministic calculation summary kept separate from knowledge prose.",
+    )
+    knowledge_explanation_text: str | None = Field(
+        default=None,
+        description="On COMBINED turns, the grounded knowledge explanation to which knowledge citations apply.",
     )
 
 

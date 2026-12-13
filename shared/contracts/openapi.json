@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 3.4B backend API for Finance Copilot. Combines stateless multi-turn conversation context, swappable open-weight LLM integration (Groq or offline mock), and bounded native tool calling over five deterministic Python financial calculators with structured Decimal outputs and deterministic fallback summaries.",
-    "version": "0.3.4"
+    "description": "Phase 4.5 backend API for Finance Copilot. Combines stateless multi-turn conversation context, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, optional deterministic financial query routing, and metadata-first local BM25 RAG with backend-validated citations and strict governance policies.",
+    "version": "0.4.5"
   },
   "paths": {
     "/health": {
@@ -214,6 +214,195 @@
         "title": "ChatCalculationItem",
         "description": "Structured deterministic calculator execution record serialized with exact Decimal strings."
       },
+      "ChatKnowledgeCitation": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id",
+            "description": "Backend-assigned inline source identifier (e.g., 'S1', 'S2')."
+          },
+          "document_id": {
+            "type": "string",
+            "title": "Document Id",
+            "description": "Unique catalog document identifier."
+          },
+          "document_title": {
+            "type": "string",
+            "title": "Document Title",
+            "description": "Official document title."
+          },
+          "document_version": {
+            "type": "string",
+            "title": "Document Version",
+            "description": "Version identifier of the stored document."
+          },
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id",
+            "description": "Stable chunk identifier within the local BM25 index."
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher",
+            "description": "Authoritative publishing institution."
+          },
+          "canonical_source_url": {
+            "type": "string",
+            "title": "Canonical Source Url",
+            "description": "Canonical HTTPS source URL resolved strictly from backend catalog metadata."
+          },
+          "heading": {
+            "type": "string",
+            "title": "Heading",
+            "description": "Nearest Markdown heading for the retrieved chunk."
+          },
+          "section_path": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Section Path",
+            "description": "Heading hierarchy path within the source document."
+          },
+          "start_line": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Start Line",
+            "description": "1-based starting line in the stored document."
+          },
+          "end_line": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "End Line",
+            "description": "1-based ending line in the stored document."
+          },
+          "source_location": {
+            "type": "string",
+            "title": "Source Location",
+            "description": "Human-readable section and line-range reference."
+          },
+          "jurisdiction": {
+            "type": "string",
+            "title": "Jurisdiction",
+            "description": "Applicable jurisdiction ('in', 'us', or 'jurisdiction_neutral')."
+          },
+          "applicable_tax_or_financial_year": {
+            "type": "string",
+            "title": "Applicable Tax Or Financial Year",
+            "description": "Explicit tax/assessment/financial year or 'not_applicable'."
+          },
+          "publication_date": {
+            "type": "string",
+            "title": "Publication Date",
+            "description": "ISO publication date or 'unknown'."
+          },
+          "last_updated_date": {
+            "type": "string",
+            "title": "Last Updated Date",
+            "description": "ISO last-updated date or 'unknown'."
+          },
+          "retrieval_date": {
+            "type": "string",
+            "title": "Retrieval Date",
+            "description": "ISO date when the source was retrieved locally."
+          },
+          "effective_from": {
+            "type": "string",
+            "title": "Effective From",
+            "description": "ISO effective-from date, 'unknown', or 'not_applicable'."
+          },
+          "effective_until": {
+            "type": "string",
+            "title": "Effective Until",
+            "description": "ISO effective-until date, 'unknown', or 'not_applicable'."
+          },
+          "review_status": {
+            "type": "string",
+            "title": "Review Status",
+            "description": "Document governance review status ('approved', 'pending_human_review', etc.)."
+          },
+          "applicability_status": {
+            "type": "string",
+            "title": "Applicability Status",
+            "description": "Temporal applicability classification (evergreen, current, historical, etc.)."
+          },
+          "is_historical": {
+            "type": "boolean",
+            "title": "Is Historical",
+            "description": "True when the source matches an explicitly requested past tax year.",
+            "default": false
+          },
+          "is_preview_unreviewed": {
+            "type": "boolean",
+            "title": "Is Preview Unreviewed",
+            "description": "True when the source is in 'pending_human_review' development-preview status.",
+            "default": false
+          },
+          "freshness_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freshness Warning",
+            "description": "Explicit historical or unknown-effective-date temporal warning when applicable."
+          },
+          "citation_count_in_answer": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Citation Count In Answer",
+            "description": "Number of validated inline citations to this source in the AI explanation.",
+            "default": 0
+          },
+          "is_cited": {
+            "type": "boolean",
+            "title": "Is Cited",
+            "description": "True when this retrieved source was explicitly cited in the validated answer.",
+            "default": false
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt",
+            "description": "Optional bounded reference excerpt surfaced on evidence-only fallbacks."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source_id",
+          "document_id",
+          "document_title",
+          "document_version",
+          "chunk_id",
+          "publisher",
+          "canonical_source_url",
+          "heading",
+          "start_line",
+          "end_line",
+          "source_location",
+          "jurisdiction",
+          "applicable_tax_or_financial_year",
+          "publication_date",
+          "last_updated_date",
+          "retrieval_date",
+          "effective_from",
+          "effective_until",
+          "review_status",
+          "applicability_status"
+        ],
+        "title": "ChatKnowledgeCitation",
+        "description": "Backend-resolved knowledge source citation or retrieved evidence record.\n\nAll fields (including `canonical_source_url`, `jurisdiction`, `review_status`,\nand dates) are resolved exclusively from validated backend catalog metadata \u2014\nnever extracted from arbitrary model-generated text."
+      },
       "ChatRequest": {
         "properties": {
           "message": {
@@ -236,12 +425,13 @@
             "description": "Optional chronological list of prior completed `user` and `assistant` messages (maximum 20 items accepted at API boundary; trimmed to configured context window)."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "message"
         ],
         "title": "ChatRequest",
-        "description": "Validated user prompt and optional prior conversation history sent to `POST /chat`."
+        "description": "Validated user prompt and optional prior conversation history sent to `POST /chat`.\n\nRejects extra client fields (`extra='forbid'`) so callers can never pass\nunauthorized governance overrides such as `retrieval_policy='development_preview'`."
       },
       "ChatResponse": {
         "properties": {
@@ -380,6 +570,10 @@
               "ai_generated",
               "ai_truncated",
               "deterministic_fallback",
+              "clarification_required",
+              "unsupported_request",
+              "insufficient_evidence",
+              "evidence_only_fallback",
               "mock",
               "failed"
             ],
@@ -392,6 +586,8 @@
             "enum": [
               "llm",
               "deterministic_formatter",
+              "deterministic_router",
+              "knowledge_fallback",
               "mock",
               "none"
             ],
@@ -461,6 +657,248 @@
               }
             ],
             "description": "Latest sanitized provider rate-limit header snapshot when available."
+          },
+          "intelligent_routing_enabled": {
+            "type": "boolean",
+            "title": "Intelligent Routing Enabled",
+            "description": "True when deterministic query routing handled this chat turn.",
+            "default": false
+          },
+          "knowledge_retrieval_enabled": {
+            "type": "boolean",
+            "title": "Knowledge Retrieval Enabled",
+            "description": "True when metadata-first local knowledge retrieval was enabled for this turn.",
+            "default": false
+          },
+          "query_route": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "direct_llm",
+                  "financial_tools",
+                  "knowledge_retrieval",
+                  "combined",
+                  "clarification_required",
+                  "unsupported_request"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Route",
+            "description": "Selected deterministic query route when intelligent routing is active."
+          },
+          "routing_reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routing Reason Code",
+            "description": "Stable deterministic reason code explaining the selected route."
+          },
+          "retrieval_policy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "strict",
+                  "development_preview"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Policy",
+            "description": "Server-enforced knowledge governance policy ('strict' or 'development_preview')."
+          },
+          "retrieval_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Status",
+            "description": "Local retriever outcome ('evidence_found', 'insufficient_evidence', 'clarification_required', 'retrieval_error')."
+          },
+          "generation_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Status",
+            "description": "Grounded generation outcome ('grounded_answer_generated', 'evidence_only_fallback', 'insufficient_evidence', etc.)."
+          },
+          "knowledge_citations": {
+            "items": {
+              "$ref": "#/components/schemas/ChatKnowledgeCitation"
+            },
+            "type": "array",
+            "title": "Knowledge Citations",
+            "description": "Backend-validated cited knowledge sources referenced in the explanation. Kept strictly separate from `calculations`."
+          },
+          "retrieved_evidence_sources": {
+            "items": {
+              "$ref": "#/components/schemas/ChatKnowledgeCitation"
+            },
+            "type": "array",
+            "title": "Retrieved Evidence Sources",
+            "description": "All backend-retrieved evidence records for this turn (including uncited chunks and sources displayed during evidence-only fallback)."
+          },
+          "retrieved_source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Retrieved Source Ids",
+            "description": "Backend-assigned source identifiers retrieved for this turn (e.g., ['S1', 'S2'])."
+          },
+          "cited_source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cited Source Ids",
+            "description": "Validated source identifiers explicitly cited inside the AI answer."
+          },
+          "citation_validation_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citation Validation Status",
+            "description": "Post-generation citation check outcome ('valid', 'missing_citations', 'invalid_or_fabricated_citations', 'not_applicable')."
+          },
+          "citations_verify_factual_accuracy": {
+            "type": "boolean",
+            "const": false,
+            "title": "Citations Verify Factual Accuracy",
+            "description": "Always False: valid [S#] syntax proves only that retrieved source IDs were referenced, NOT semantic factual entailment or current legal validity.",
+            "default": false
+          },
+          "evidence_jurisdictions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence Jurisdictions",
+            "description": "Distinct jurisdictions represented across retrieved knowledge evidence."
+          },
+          "evidence_applicable_dates": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Evidence Applicable Dates",
+            "description": "Per-source temporal and review-status metadata summary for retrieved evidence."
+          },
+          "knowledge_notices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Knowledge Notices",
+            "description": "Explicit governance, preview, historical, and shared-budget notices."
+          },
+          "contains_unreviewed_preview_evidence": {
+            "type": "boolean",
+            "title": "Contains Unreviewed Preview Evidence",
+            "description": "True when any retrieved or cited source is in 'pending_human_review' status.",
+            "default": false
+          },
+          "contains_historical_evidence": {
+            "type": "boolean",
+            "title": "Contains Historical Evidence",
+            "description": "True when any retrieved or cited source is an archived historical tax-year reference.",
+            "default": false
+          },
+          "approved_for_production_use": {
+            "type": "boolean",
+            "title": "Approved For Production Use",
+            "description": "True only when STRICT policy grounded the response exclusively with human-approved sources.",
+            "default": false
+          },
+          "missing_information_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Information Fields",
+            "description": "Required jurisdiction, tax-year, or calculator fields requested on clarification turns."
+          },
+          "clarification_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clarification Reason",
+            "description": "Deterministic explanation of why clarification is required before answering."
+          },
+          "knowledge_limitation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Limitation Reason",
+            "description": "Explicit explanation of capability boundaries, disabled retrieval, or insufficient evidence."
+          },
+          "is_evidence_only_fallback": {
+            "type": "boolean",
+            "title": "Is Evidence Only Fallback",
+            "description": "True when AI synthesis failed/was rejected and verbatim backend evidence is shown instead.",
+            "default": false
+          },
+          "calculation_summary_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calculation Summary Text",
+            "description": "On COMBINED turns, the deterministic calculation summary kept separate from knowledge prose."
+          },
+          "knowledge_explanation_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Explanation Text",
+            "description": "On COMBINED turns, the grounded knowledge explanation to which knowledge citations apply."
           }
         },
         "type": "object",
@@ -491,13 +929,14 @@
             "description": "Non-empty message text from a prior completed turn."
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "role",
           "content"
         ],
         "title": "ConversationHistoryMessage",
-        "description": "Single validated prior conversation message supplied by the frontend.\n\nStrictly accepts only `user` and `assistant` roles — client-supplied `system`,\n`developer`, `tool`, and `function` roles are rejected with HTTP 422 so clients\ncan never spoof calculator outputs or override the backend financial system prompt."
+        "description": "Single validated prior conversation message supplied by the frontend.\n\nStrictly accepts only `user` and `assistant` roles \u2014 client-supplied `system`,\n`developer`, `tool`, and `function` roles are rejected with HTTP 422 so clients\ncan never spoof calculator outputs or override the backend financial system prompt."
       },
       "ErrorResponse": {
         "properties": {
@@ -568,6 +1007,28 @@
             "title": "Financial Tools Enabled",
             "description": "True when native deterministic financial calculators are enabled for /chat.",
             "default": true
+          },
+          "intelligent_routing_enabled": {
+            "type": "boolean",
+            "title": "Intelligent Routing Enabled",
+            "description": "True when Phase 4.5 deterministic query routing is enabled on /chat.",
+            "default": false
+          },
+          "knowledge_retrieval_enabled": {
+            "type": "boolean",
+            "title": "Knowledge Retrieval Enabled",
+            "description": "True when metadata-first local BM25 knowledge retrieval (RAG) is enabled.",
+            "default": false
+          },
+          "knowledge_retrieval_policy": {
+            "type": "string",
+            "enum": [
+              "strict",
+              "development_preview"
+            ],
+            "title": "Knowledge Retrieval Policy",
+            "description": "Active server-side knowledge governance policy ('strict' default; 'development_preview' permitted only via explicit non-production server opt-in).",
+            "default": "strict"
           }
         },
         "type": "object",

@@ -1,25 +1,25 @@
-"""Chat orchestration service connecting validated multi-turn requests to the LLM and tools.
+"""Chat orchestration service connecting validated multi-turn requests to the LLM, tools, and RAG.
 
-Design principles (Phase 3.4B):
+Design principles (Phase 4.5):
 - Keeps HTTP routes completely decoupled from provider SDKs, tool registries,
-  context windowing, and system prompts.
-- Integrates `FinancialToolOrchestrator` behind the configurable
-  `ENABLE_FINANCIAL_TOOLS` feature flag (enabled by default in local development)
-  without duplicating any orchestration logic or calculator math.
-- Enforces configurable turn count (`llm_max_history_turns`) and total context
-  character (`llm_max_context_chars`) limits while preserving chronological order
-  and preventing duplication of the latest user message.
-- Re-raises Round-1 upstream provider errors (rate limits, timeouts, auth,
-  network, model unavailable, empty responses) as typed `LLMProviderError`
-  subclasses so `/chat` returns exact HTTP 429/502/503/504 responses, while
-  preserving deterministic calculator outputs + deterministic fallback summaries
-  whenever Round-2 explanation fails after a calculator succeeds.
+  query routing, knowledge retrieval, context windowing, and system prompts.
+- Preserves exact Phase 3.4B behaviour by default (`ENABLE_INTELLIGENT_ROUTING=false`,
+  `ENABLE_KNOWLEDGE_RETRIEVAL=false`).
+- When `ENABLE_INTELLIGENT_ROUTING=true`, delegates through `FinancialQueryService`
+  reusing the single application-scoped `BaseLLMProvider` (zero duplicate Groq clients),
+  enforcing server-side `KNOWLEDGE_RETRIEVAL_POLICY` (`strict` default; preview blocked
+  in production), and keeping deterministic `calculations` strictly separate from
+  backend-validated `knowledge_citations`.
+- Fails closed on tampered/corrupted knowledge catalogs without crashing `/health` or
+  non-knowledge routes, and never bypasses disabled/ineligible retrieval into unrestricted
+  regulatory LLM prose.
 - Never silently falls back from Groq to mock.
 """
 
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import logging
+from pathlib import Path
 
 from app.core.config import (
     FINANCIAL_SAFETY_DISCLAIMER,
@@ -27,9 +27,20 @@ from app.core.config import (
     application_settings,
 )
 from app.core.prompts import (
+    FINANCIAL_COPILOT_GROUNDED_SYSTEM_PROMPT,
     FINANCIAL_COPILOT_SYSTEM_PROMPT,
     FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT,
 )
+from app.knowledge.catalog import DEFAULT_KNOWLEDGE_DATA_DIR, KnowledgeCatalog
+from app.knowledge.grounding_models import (
+    EvidenceSourceRecord,
+    GenerationStatus,
+    GroundedRateLimitSnapshot,
+    ValidatedCitation,
+)
+from app.knowledge.loader import KnowledgeBaseLoadError
+from app.knowledge.retrieval import LocalKnowledgeRetriever
+from app.knowledge.retrieval_models import RetrievalPolicy
 from app.llm.base import (
     BaseLLMProvider,
     LLMAuthenticationError,
@@ -47,18 +58,26 @@ from app.llm.base import (
 from app.llm.factory import create_llm_provider
 from app.schemas.chat import (
     ChatCalculationItem,
+    ChatKnowledgeCitation,
     ChatResponse,
     ConversationHistoryMessage,
     ExplanationSource,
     ExplanationStatus,
     HealthResponse,
+    KnowledgePolicyLiteral,
+    QueryRouteLiteral,
     TokenUsageResponse,
 )
+from app.services.financial_query_service import FinancialQueryService
+from app.services.grounded_answer_service import GroundedAnswerService
+from app.services.query_router import FinancialQueryRouter
+from app.services.route_models import QueryRoute, RoutedQueryResult
 from app.services.tool_orchestrator import (
     ExecutedToolCallRecord,
     FinancialToolOrchestrator,
     OrchestrationErrorDetail,
     OrchestrationStatus,
+    RateLimitSnapshot,
     ToolOrchestrationResult,
 )
 from app.tools.dispatcher import ToolDispatcher
@@ -72,6 +91,11 @@ TRUNCATION_NOTICE_TEXT: str = (
     "This response reached the maximum completion length and may be incomplete. "
     "Try asking a narrower follow-up question for any remaining details."
 )
+
+
+def _format_metadata_date(value: date | str) -> str:
+    """Serialize metadata date or sentinel literal consistently as a string."""
+    return value.isoformat() if isinstance(value, date) else str(value)
 
 
 def _to_chat_calculation_item(record: ExecutedToolCallRecord) -> ChatCalculationItem:
@@ -90,13 +114,103 @@ def _to_chat_calculation_item(record: ExecutedToolCallRecord) -> ChatCalculation
     )
 
 
-def _raise_provider_error_from_round_1_failure(
-    error_detail: OrchestrationErrorDetail,
-) -> None:
-    """Re-raise sanitized Round-1 upstream provider errors with exact HTTP status mapping."""
-    code = error_detail.code
-    message = error_detail.message
+def _validated_citation_to_schema(citation: ValidatedCitation) -> ChatKnowledgeCitation:
+    """Convert a backend-validated citation record into the public ChatKnowledgeCitation schema."""
+    return ChatKnowledgeCitation(
+        source_id=citation.source_id,
+        document_id=citation.document_id,
+        document_title=citation.document_title,
+        document_version=citation.document_version,
+        chunk_id=citation.chunk_id,
+        publisher=citation.publisher,
+        canonical_source_url=citation.canonical_source_url,
+        heading=citation.heading,
+        section_path=list(citation.section_path),
+        start_line=citation.start_line,
+        end_line=citation.end_line,
+        source_location=citation.source_location,
+        jurisdiction=citation.jurisdiction.value,
+        applicable_tax_or_financial_year=citation.applicable_tax_or_financial_year,
+        publication_date=_format_metadata_date(citation.publication_date),
+        last_updated_date=_format_metadata_date(citation.last_updated_date),
+        retrieval_date=_format_metadata_date(citation.retrieval_date),
+        effective_from=_format_metadata_date(citation.effective_from),
+        effective_until=_format_metadata_date(citation.effective_until),
+        review_status=citation.review_status.value,
+        applicability_status=citation.applicability_status.value,
+        is_historical=citation.is_historical,
+        is_preview_unreviewed=citation.is_preview_unreviewed,
+        freshness_warning=citation.freshness_warning,
+        citation_count_in_answer=citation.citation_count_in_answer,
+        is_cited=True,
+        excerpt=None,
+    )
 
+
+def _evidence_record_to_schema(
+    record: EvidenceSourceRecord,
+    *,
+    cited_counts: dict[str, int],
+    include_excerpt: bool,
+) -> ChatKnowledgeCitation:
+    """Convert a retrieved backend evidence record into the public ChatKnowledgeCitation schema."""
+    count = cited_counts.get(record.source_id, 0)
+    excerpt_text: str | None = None
+    if include_excerpt:
+        raw_excerpt = record.evidence_text.strip()
+        excerpt_text = (
+            raw_excerpt[:357].rstrip() + "..." if len(raw_excerpt) > 360 else raw_excerpt
+        )
+    return ChatKnowledgeCitation(
+        source_id=record.source_id,
+        document_id=record.document_id,
+        document_title=record.document_title,
+        document_version=record.document_version,
+        chunk_id=record.chunk_id,
+        publisher=record.publisher,
+        canonical_source_url=record.canonical_source_url,
+        heading=record.heading,
+        section_path=list(record.section_path),
+        start_line=record.start_line,
+        end_line=record.end_line,
+        source_location=record.source_location,
+        jurisdiction=record.jurisdiction.value,
+        applicable_tax_or_financial_year=record.applicable_tax_or_financial_year,
+        publication_date=_format_metadata_date(record.publication_date),
+        last_updated_date=_format_metadata_date(record.last_updated_date),
+        retrieval_date=_format_metadata_date(record.retrieval_date),
+        effective_from=_format_metadata_date(record.effective_from),
+        effective_until=_format_metadata_date(record.effective_until),
+        review_status=record.review_status.value,
+        applicability_status=record.applicability_status.value,
+        is_historical=record.is_historical,
+        is_preview_unreviewed=record.is_preview_unreviewed,
+        freshness_warning=record.freshness_warning,
+        citation_count_in_answer=count,
+        is_cited=count > 0,
+        excerpt=excerpt_text,
+    )
+
+
+def _grounded_rate_limit_to_api(
+    snapshot: GroundedRateLimitSnapshot | None,
+) -> RateLimitSnapshot | None:
+    """Translate decoupled grounded rate-limit metadata to the public RateLimitSnapshot schema."""
+    if snapshot is None:
+        return None
+    return RateLimitSnapshot(
+        limit_requests=snapshot.limit_requests,
+        remaining_requests=snapshot.remaining_requests,
+        limit_tokens=snapshot.limit_tokens,
+        remaining_tokens=snapshot.remaining_tokens,
+        reset_requests_seconds=snapshot.reset_requests_seconds,
+        reset_tokens_seconds=snapshot.reset_tokens_seconds,
+        retry_after_seconds=snapshot.retry_after_seconds,
+    )
+
+
+def _raise_provider_error_by_code(code: str, message: str) -> None:
+    """Re-raise sanitized upstream provider errors with exact HTTP 429/502/503/504 status mapping."""
     if code == "authentication_error":
         raise LLMAuthenticationError(message)
     if code == "configuration_error":
@@ -121,8 +235,34 @@ def _raise_provider_error_from_round_1_failure(
     raise LLMUnexpectedError(message)
 
 
+def _raise_provider_error_from_round_1_failure(
+    error_detail: OrchestrationErrorDetail,
+) -> None:
+    """Re-raise sanitized Round-1 upstream provider errors with exact HTTP status mapping."""
+    _raise_provider_error_by_code(error_detail.code, error_detail.message)
+
+
+# Provider error codes eligible for HTTP 429/502/503/504 propagation when no deterministic fallback exists.
+_UPSTREAM_PROVIDER_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "authentication_error",
+        "configuration_error",
+        "rate_limit_exceeded",
+        "request_timeout",
+        "network_error",
+        "model_unavailable",
+        "empty_response",
+        "unexpected_provider_error",
+        "tool_call_error",
+        "provider_schema_rejected",
+        "provider_tool_use_failed",
+        "malformed_tool_call_response",
+    }
+)
+
+
 class ChatService:
-    """Provider-agnostic multi-turn chat service with optional bounded financial tool calling."""
+    """Provider-agnostic multi-turn chat service with optional tools, routing, and local RAG."""
 
     def __init__(
         self,
@@ -131,12 +271,24 @@ class ChatService:
         llm_provider: BaseLLMProvider | None = None,
         tool_registry: ToolRegistry | None = None,
         tool_dispatcher: ToolDispatcher | None = None,
+        knowledge_retriever: LocalKnowledgeRetriever | None = None,
+        knowledge_data_dir: Path | None = None,
+        query_router: FinancialQueryRouter | None = None,
+        as_of_date: date | None = None,
     ) -> None:
         self._settings: ApplicationSettings = settings or application_settings
         self._llm_provider: BaseLLMProvider | None = llm_provider
         self._tool_registry: ToolRegistry | None = tool_registry
         self._tool_dispatcher: ToolDispatcher | None = tool_dispatcher
+        self._knowledge_retriever: LocalKnowledgeRetriever | None = knowledge_retriever
+        self._knowledge_data_dir: Path = knowledge_data_dir or DEFAULT_KNOWLEDGE_DATA_DIR
+        self._knowledge_load_error: str | None = None
+        self._knowledge_init_attempted: bool = knowledge_retriever is not None
+        self._query_router: FinancialQueryRouter | None = query_router
+        self._as_of_date: date | None = as_of_date
         self._tool_orchestrator: FinancialToolOrchestrator | None = None
+        self._grounded_service: GroundedAnswerService | None = None
+        self._query_service: FinancialQueryService | None = None
 
     def _get_or_create_provider(self) -> BaseLLMProvider:
         """Return the active provider, creating it strictly from config if not yet built."""
@@ -159,6 +311,75 @@ class ChatService:
                 round_2_tool_schema_mode="invoked_only",
             )
         return self._tool_orchestrator
+
+    def _get_or_create_knowledge_retriever(self) -> LocalKnowledgeRetriever | None:
+        """Lazily load and validate the local financial knowledge catalog (failing closed on tamper)."""
+        if self._knowledge_retriever is not None:
+            return self._knowledge_retriever
+        if self._knowledge_init_attempted:
+            return None
+
+        self._knowledge_init_attempted = True
+        try:
+            catalog = KnowledgeCatalog.from_directory(
+                self._knowledge_data_dir,
+                as_of_date=self._as_of_date or date.today(),
+                strict=True,
+            )
+            self._knowledge_retriever = LocalKnowledgeRetriever(catalog)
+            return self._knowledge_retriever
+        except (KnowledgeBaseLoadError, OSError, ValueError) as exc:
+            # Fail closed on tampered/corrupted catalogs without crashing `/health` or calculators.
+            logger.warning(
+                "Knowledge catalog validation failed closed (type=%s).",
+                type(exc).__name__,
+            )
+            self._knowledge_load_error = (
+                "The local financial knowledge catalog failed integrity validation "
+                "(checksum, manifest, or schema error) and is temporarily unavailable."
+            )
+            return None
+
+    def _get_or_create_grounded_service(self) -> GroundedAnswerService | None:
+        """Lazily initialize `GroundedAnswerService` sharing the active provider (no duplicate clients)."""
+        if not self._settings.enable_knowledge_retrieval:
+            return None
+        if self._grounded_service is not None:
+            return self._grounded_service
+
+        retriever = self._get_or_create_knowledge_retriever()
+        if retriever is None:
+            return None
+
+        provider = self._get_or_create_provider()
+        self._grounded_service = GroundedAnswerService(
+            retriever=retriever,
+            llm_provider=provider,
+            system_prompt=FINANCIAL_COPILOT_GROUNDED_SYSTEM_PROMPT,
+        )
+        return self._grounded_service
+
+    def _get_or_create_query_service(self) -> FinancialQueryService:
+        """Lazily initialize `FinancialQueryService` sharing the single app-scoped provider."""
+        if self._query_service is None:
+            provider = self._get_or_create_provider()
+            orchestrator = (
+                self._get_or_create_tool_orchestrator()
+                if self._settings.enable_financial_tools
+                else None
+            )
+            grounded_service = self._get_or_create_grounded_service()
+            self._query_service = FinancialQueryService(
+                router=self._query_router or FinancialQueryRouter(),
+                llm_provider=provider,
+                tool_orchestrator=orchestrator,
+                grounded_service=grounded_service,
+                direct_system_prompt=FINANCIAL_COPILOT_SYSTEM_PROMPT,
+                enable_financial_tools=self._settings.enable_financial_tools,
+                enable_knowledge_retrieval=self._settings.enable_knowledge_retrieval,
+                knowledge_unavailable_reason=self._knowledge_load_error,
+            )
+        return self._query_service
 
     def prepare_context_history(
         self,
@@ -237,6 +458,11 @@ class ChatService:
                 active_model = None
                 live_llm_ready = False
 
+        policy_literal: KnowledgePolicyLiteral = (
+            "development_preview"
+            if self._settings.knowledge_retrieval_policy == "development_preview"
+            else "strict"
+        )
         return HealthResponse(
             status="ok",
             service=self._settings.application_name,
@@ -245,6 +471,9 @@ class ChatService:
             llm_provider=active_provider,
             model=active_model,
             financial_tools_enabled=self._settings.enable_financial_tools,
+            intelligent_routing_enabled=self._settings.enable_intelligent_routing,
+            knowledge_retrieval_enabled=self._settings.enable_knowledge_retrieval,
+            knowledge_retrieval_policy=policy_literal,
         )
 
     def _map_orchestration_to_chat_response(
@@ -372,18 +601,464 @@ class ChatService:
             rate_limit_info=orchestration.rate_limit_info,
         )
 
+    def _map_routed_result_to_chat_response(
+        self,
+        *,
+        routed: RoutedQueryResult,
+        context_messages_used: int,
+    ) -> ChatResponse:
+        """Translate a `RoutedQueryResult` from `FinancialQueryService` into `ChatResponse`."""
+        decision = routed.route_decision
+        route_literal: QueryRouteLiteral = decision.route.value  # type: ignore[assignment]
+        policy_literal: KnowledgePolicyLiteral = (
+            "development_preview"
+            if routed.policy_used == RetrievalPolicy.DEVELOPMENT_PREVIEW
+            else "strict"
+        )
+
+        # 1. Re-raise pure upstream provider errors when no deterministic fallback exists.
+        if (
+            decision.route == QueryRoute.DIRECT_LLM
+            and routed.execution_status == "error"
+            and routed.error_code in _UPSTREAM_PROVIDER_ERROR_CODES
+        ):
+            _raise_provider_error_by_code(
+                routed.error_code,
+                routed.error_message or "Upstream AI service error.",
+            )
+
+        calc_res = routed.calculator_result
+        grounded_res = routed.grounded_result
+
+        if (
+            decision.route == QueryRoute.FINANCIAL_TOOLS
+            and calc_res is not None
+            and calc_res.status == OrchestrationStatus.FAILED
+            and calc_res.error is not None
+            and calc_res.error.stage == "round_1_inference"
+            and calc_res.error.code != "truncated_tool_call_response"
+        ):
+            _raise_provider_error_from_round_1_failure(calc_res.error)
+
+        # 2. Extract deterministic calculator items strictly separate from knowledge evidence.
+        successful_calcs = (
+            [_to_chat_calculation_item(rec) for rec in calc_res.successful_calculations]
+            if calc_res is not None
+            else []
+        )
+        failed_calcs = (
+            [
+                _to_chat_calculation_item(rec)
+                for rec in calc_res.tool_executions
+                if rec.execution.status == ToolExecutionStatus.ERROR
+            ]
+            if calc_res is not None
+            else []
+        )
+
+        # 3. Extract backend-validated citations and retrieved evidence strictly separate from calculators.
+        knowledge_citations: list[ChatKnowledgeCitation] = []
+        retrieved_evidence_sources: list[ChatKnowledgeCitation] = []
+        retrieved_source_ids: list[str] = []
+        cited_source_ids: list[str] = []
+        citation_validation_status: str | None = None
+        retrieval_status: str | None = None
+        generation_status: str | None = None
+        evidence_jurisdictions: list[str] = []
+        evidence_applicable_dates: list[dict[str, str]] = []
+        contains_historical = False
+        is_evidence_only_fallback = False
+
+        if grounded_res is not None:
+            retrieval_status = grounded_res.retrieval_status.value
+            generation_status = grounded_res.generation_status.value
+            citation_validation_status = grounded_res.citation_validation.status.value
+            retrieved_source_ids = list(grounded_res.citation_validation.retrieved_source_ids)
+            cited_source_ids = list(grounded_res.citation_validation.cited_source_ids)
+            contains_historical = grounded_res.contains_historical_evidence
+            is_evidence_only_fallback = (
+                grounded_res.generation_status == GenerationStatus.EVIDENCE_ONLY_FALLBACK
+            )
+            evidence_jurisdictions = [j.value for j in grounded_res.jurisdictions_in_evidence]
+            evidence_applicable_dates = list(grounded_res.applicable_dates_and_years)
+
+            cited_counts = {
+                c.source_id: c.citation_count_in_answer
+                for c in grounded_res.validated_citations
+            }
+            knowledge_citations = [
+                _validated_citation_to_schema(c) for c in grounded_res.validated_citations
+            ]
+            retrieved_evidence_sources = [
+                _evidence_record_to_schema(
+                    rec,
+                    cited_counts=cited_counts,
+                    include_excerpt=is_evidence_only_fallback,
+                )
+                for rec in grounded_res.retrieved_evidence
+            ]
+        elif routed.error_code == "knowledge_catalog_invalid":
+            retrieval_status = "retrieval_error"
+            generation_status = "retrieval_error"
+        elif routed.error_code == "knowledge_retrieval_disabled":
+            retrieval_status = "insufficient_evidence"
+            generation_status = "insufficient_evidence"
+
+        # 4. Determine active provider/model/mock/truncation/rate-limit metadata.
+        provider_name = (
+            routed.direct_llm_provider
+            or (calc_res.provider if calc_res is not None else None)
+            or (grounded_res.provider if grounded_res is not None else None)
+            or (self._llm_provider.provider_name if self._llm_provider is not None else self._settings.llm_provider)
+        )
+        model_id = (
+            routed.direct_llm_model_id
+            or (calc_res.model_id if calc_res is not None else None)
+            or (grounded_res.model_id if grounded_res is not None else None)
+            or (self._llm_provider.model_id if self._llm_provider is not None else None)
+        )
+        is_mock_response = bool(
+            routed.direct_llm_is_mock
+            if routed.direct_llm_is_mock is not None
+            else (
+                calc_res.is_mock
+                if calc_res is not None
+                else (
+                    grounded_res.is_mock
+                    if (grounded_res is not None and grounded_res.is_mock is not None)
+                    else (
+                        self._llm_provider.is_mock
+                        if self._llm_provider is not None
+                        else (self._settings.llm_provider == "mock")
+                    )
+                )
+            )
+        )
+        # Zero-inference deterministic router responses are deterministic backend output, not mock LLM prose.
+        if routed.total_inference_requests == 0 and not routed.answer_is_ai_generated:
+            is_mock_response = False
+
+        finish_reason = (
+            routed.direct_llm_finish_reason
+            or (grounded_res.finish_reason if grounded_res is not None else None)
+            or (calc_res.finish_reason if calc_res is not None else None)
+        )
+        was_truncated = bool(
+            routed.direct_llm_was_truncated
+            or (calc_res.was_truncated if calc_res is not None else False)
+            or (grounded_res.was_truncated if grounded_res is not None else False)
+        )
+        truncation_notice = TRUNCATION_NOTICE_TEXT if was_truncated else None
+
+        rate_limit_info: RateLimitSnapshot | None = None
+        if grounded_res is not None and grounded_res.rate_limit_info is not None:
+            rate_limit_info = _grounded_rate_limit_to_api(grounded_res.rate_limit_info)
+        elif calc_res is not None and calc_res.rate_limit_info is not None:
+            rate_limit_info = calc_res.rate_limit_info
+        elif routed.direct_llm_rate_limit_info is not None:
+            rate_limit_info = _grounded_rate_limit_to_api(routed.direct_llm_rate_limit_info)
+
+        # 5. Map lifecycle statuses, clarification/limitation fields, and separate COMBINED text.
+        explanation_status: ExplanationStatus
+        explanation_source: ExplanationSource
+        explanation_notice: str | None = None
+        missing_info_fields = list(decision.missing_information)
+        clarification_reason: str | None = None
+        knowledge_limitation_reason: str | None = None
+        orchestration_status: str = routed.execution_status
+        calculation_summary_text: str | None = None
+        knowledge_explanation_text: str | None = None
+
+        if decision.route == QueryRoute.CLARIFICATION_REQUIRED:
+            explanation_status = "clarification_required"
+            explanation_source = "deterministic_router"
+            clarification_reason = decision.explanation
+            orchestration_status = "clarification_required"
+
+        elif decision.route == QueryRoute.UNSUPPORTED_REQUEST:
+            explanation_status = "unsupported_request"
+            explanation_source = "deterministic_router"
+            knowledge_limitation_reason = decision.explanation
+            orchestration_status = "unsupported_request"
+
+        elif decision.route == QueryRoute.DIRECT_LLM:
+            orchestration_status = "completed_direct"
+            if is_mock_response:
+                explanation_status = "mock"
+                explanation_source = "mock"
+            elif was_truncated:
+                explanation_status = "ai_truncated"
+                explanation_source = "llm"
+            else:
+                explanation_status = "ai_generated"
+                explanation_source = "llm"
+
+        elif decision.route == QueryRoute.FINANCIAL_TOOLS:
+            if calc_res is None:
+                explanation_status = "unsupported_request"
+                explanation_source = "deterministic_router"
+                knowledge_limitation_reason = routed.error_message
+                orchestration_status = "tools_disabled"
+            else:
+                orchestration_status = calc_res.status.value
+                if calc_res.is_mock:
+                    explanation_status = "mock"
+                    explanation_source = "mock"
+                elif calc_res.status == OrchestrationStatus.PARTIAL_EXPLANATION_FAILED:
+                    explanation_status = "deterministic_fallback"
+                    explanation_source = "deterministic_formatter"
+                    explanation_notice = (
+                        calc_res.error.message
+                        if calc_res.error is not None
+                        else "Deterministic calculation succeeded; showing deterministic summary."
+                    )
+                elif calc_res.status == OrchestrationStatus.FAILED:
+                    explanation_status = "failed"
+                    explanation_source = "none"
+                    explanation_notice = calc_res.error.message if calc_res.error else None
+                elif was_truncated:
+                    explanation_status = "ai_truncated"
+                    explanation_source = "llm"
+                    if successful_calcs:
+                        explanation_notice = (
+                            "The AI explanation reached the completion length limit and may be incomplete. "
+                            "Complete deterministic calculator results are preserved above."
+                        )
+                else:
+                    explanation_status = "ai_generated"
+                    explanation_source = "llm"
+                    if failed_calcs:
+                        explanation_notice = (
+                            f"{len(failed_calcs)} requested calculation(s) could not be completed "
+                            "and were not replaced with unverified arithmetic."
+                        )
+
+        elif decision.route == QueryRoute.KNOWLEDGE_RETRIEVAL:
+            if grounded_res is None:
+                if routed.error_code == "knowledge_retrieval_disabled":
+                    explanation_status = "insufficient_evidence"
+                    explanation_source = "deterministic_router"
+                    knowledge_limitation_reason = routed.error_message
+                    orchestration_status = "knowledge_disabled"
+                else:
+                    explanation_status = "failed"
+                    explanation_source = "none"
+                    knowledge_limitation_reason = routed.error_message
+                    explanation_notice = routed.error_message
+                    orchestration_status = "retrieval_error"
+            elif grounded_res.generation_status == GenerationStatus.CLARIFICATION_REQUIRED:
+                explanation_status = "clarification_required"
+                explanation_source = "deterministic_router"
+                clarification_reason = grounded_res.clarification_reason
+                missing_info_fields = list(grounded_res.missing_information_fields)
+                orchestration_status = "clarification_required"
+            elif grounded_res.generation_status == GenerationStatus.INSUFFICIENT_EVIDENCE:
+                explanation_status = "insufficient_evidence"
+                explanation_source = "deterministic_router"
+                knowledge_limitation_reason = grounded_res.insufficient_evidence_reason
+                orchestration_status = "insufficient_evidence"
+            elif grounded_res.generation_status == GenerationStatus.EVIDENCE_ONLY_FALLBACK:
+                explanation_status = "evidence_only_fallback"
+                explanation_source = "knowledge_fallback"
+                explanation_notice = grounded_res.error_message
+                knowledge_limitation_reason = grounded_res.error_message
+                orchestration_status = "evidence_only_fallback"
+            elif grounded_res.generation_status == GenerationStatus.RETRIEVAL_ERROR:
+                explanation_status = "failed"
+                explanation_source = "none"
+                explanation_notice = grounded_res.error_message
+                knowledge_limitation_reason = grounded_res.error_message
+                orchestration_status = "retrieval_error"
+            else:
+                orchestration_status = "grounded_answer_generated"
+                explanation_status = "mock" if is_mock_response else "ai_generated"
+                explanation_source = "mock" if is_mock_response else "llm"
+
+        else:
+            # QueryRoute.COMBINED: keep calculation summary & knowledge explanation cleanly separated!
+            orchestration_status = f"combined_{routed.execution_status}"
+            if calc_res is not None:
+                calculation_summary_text = (
+                    calc_res.deterministic_summary
+                    or calc_res.assistant_explanation
+                    or (calc_res.error.message if calc_res.error else None)
+                )
+            else:
+                calculation_summary_text = (
+                    "Deterministic financial calculators are disabled in server configuration."
+                )
+
+            if grounded_res is not None:
+                knowledge_explanation_text = grounded_res.answer_text
+                if grounded_res.generation_status == GenerationStatus.INSUFFICIENT_EVIDENCE:
+                    knowledge_limitation_reason = grounded_res.insufficient_evidence_reason
+                elif grounded_res.generation_status == GenerationStatus.EVIDENCE_ONLY_FALLBACK:
+                    knowledge_limitation_reason = grounded_res.error_message
+                    explanation_notice = (
+                        "Deterministic calculation result is preserved; knowledge explanation "
+                        f"fell back to verbatim retrieved evidence ({grounded_res.error_message})."
+                    )
+                elif grounded_res.generation_status == GenerationStatus.CLARIFICATION_REQUIRED:
+                    clarification_reason = grounded_res.clarification_reason
+                    missing_info_fields = list(grounded_res.missing_information_fields)
+                elif grounded_res.generation_status == GenerationStatus.RETRIEVAL_ERROR:
+                    knowledge_limitation_reason = grounded_res.error_message
+            else:
+                knowledge_limitation_reason = routed.error_message
+                knowledge_explanation_text = (
+                    routed.error_message or "Knowledge subtask unavailable."
+                )
+
+            if routed.execution_status == "completed":
+                explanation_status = "mock" if is_mock_response else "ai_generated"
+                explanation_source = "mock" if is_mock_response else "llm"
+            elif (
+                grounded_res is not None
+                and grounded_res.generation_status == GenerationStatus.GROUNDED_ANSWER_GENERATED
+            ):
+                # Knowledge subtask succeeded while calculation subtask failed or was disabled.
+                explanation_status = "mock" if is_mock_response else "ai_generated"
+                explanation_source = "mock" if is_mock_response else "llm"
+                if not explanation_notice:
+                    calc_issue = (
+                        calc_res.error.message
+                        if (calc_res is not None and calc_res.error is not None)
+                        else "The calculation subtask was unavailable."
+                    )
+                    explanation_notice = (
+                        f"{calc_issue} The grounded knowledge explanation succeeded and is shown below."
+                    )
+            elif is_evidence_only_fallback:
+                explanation_status = "evidence_only_fallback"
+                explanation_source = "knowledge_fallback"
+            elif successful_calcs:
+                explanation_status = "deterministic_fallback"
+                explanation_source = "deterministic_formatter"
+                if not explanation_notice and knowledge_limitation_reason:
+                    explanation_notice = (
+                        "Deterministic calculation succeeded and is preserved above, while "
+                        f"grounded knowledge evidence was unavailable: {knowledge_limitation_reason}"
+                    )
+            else:
+                explanation_status = "failed"
+                explanation_source = "none"
+                explanation_notice = routed.error_message
+
+        # Merge governance notices cleanly (plus production preview block notice if triggered).
+        merged_notices = list(routed.governance_notices)
+        if self._settings.preview_policy_blocked_in_production:
+            merged_notices.append(
+                "PRODUCTION_PREVIEW_BLOCKED: KNOWLEDGE_RETRIEVAL_POLICY='development_preview' "
+                "was ignored in production environment; enforced 'strict' policy."
+            )
+
+        return ChatResponse(
+            reply=routed.final_response_text,
+            is_mock=is_mock_response,
+            disclaimer=FINANCIAL_SAFETY_DISCLAIMER,
+            timestamp=datetime.now(timezone.utc),
+            provider=provider_name,
+            model=model_id,
+            finish_reason=finish_reason,
+            was_truncated=was_truncated,
+            truncation_notice=truncation_notice,
+            latency_seconds=round(routed.total_latency_ms / 1000.0, 3),
+            usage=TokenUsageResponse(
+                input_tokens=routed.total_token_usage.input_tokens,
+                completion_tokens=routed.total_token_usage.completion_tokens,
+                total_tokens=routed.total_token_usage.total_tokens,
+            ),
+            context_messages_used=context_messages_used,
+            tools_enabled=self._settings.enable_financial_tools,
+            orchestration_status=orchestration_status,
+            calculations=successful_calcs,
+            failed_tool_calls=failed_calcs,
+            explanation_status=explanation_status,
+            explanation_source=explanation_source,
+            explanation_notice=explanation_notice,
+            explanation_is_verified=False,
+            inputs_are_verified=False,
+            deterministic_summary=calc_res.deterministic_summary if calc_res is not None else None,
+            inference_request_count=routed.total_inference_requests,
+            tool_rounds_executed=calc_res.tool_rounds_executed if calc_res is not None else 0,
+            rate_limit_info=rate_limit_info,
+            intelligent_routing_enabled=True,
+            knowledge_retrieval_enabled=self._settings.enable_knowledge_retrieval,
+            query_route=route_literal,
+            routing_reason_code=decision.reason_code,
+            retrieval_policy=policy_literal,
+            retrieval_status=retrieval_status,
+            generation_status=generation_status,
+            knowledge_citations=knowledge_citations,
+            retrieved_evidence_sources=retrieved_evidence_sources,
+            retrieved_source_ids=retrieved_source_ids,
+            cited_source_ids=cited_source_ids,
+            citation_validation_status=citation_validation_status,
+            citations_verify_factual_accuracy=False,
+            evidence_jurisdictions=evidence_jurisdictions,
+            evidence_applicable_dates=evidence_applicable_dates,
+            knowledge_notices=merged_notices,
+            contains_unreviewed_preview_evidence=routed.contains_unreviewed_preview_evidence,
+            contains_historical_evidence=contains_historical,
+            approved_for_production_use=routed.approved_for_production_use,
+            missing_information_fields=missing_info_fields,
+            clarification_reason=clarification_reason,
+            knowledge_limitation_reason=knowledge_limitation_reason,
+            is_evidence_only_fallback=is_evidence_only_fallback,
+            calculation_summary_text=calculation_summary_text,
+            knowledge_explanation_text=knowledge_explanation_text,
+        )
+
     async def generate_chat_response(
         self,
         user_message: str,
         conversation_history: Sequence[ConversationHistoryMessage] = (),
     ) -> ChatResponse:
-        """Generate a validated ChatResponse using bounded multi-turn context and optional tools."""
+        """Generate a validated ChatResponse using bounded multi-turn context, routing, tools, or RAG."""
         prepared_history = self.prepare_context_history(
             user_message=user_message,
             raw_history=conversation_history,
         )
 
-        # Path A: Financial tools enabled (Phase 3.4B default) -> delegate to FinancialToolOrchestrator.
+        # Path 0 (Phase 4.5 Opt-In): Deterministic Query Routing + Tools + Grounded Local RAG.
+        if self._settings.enable_intelligent_routing:
+            query_service = self._get_or_create_query_service()
+            active_policy = (
+                RetrievalPolicy.DEVELOPMENT_PREVIEW
+                if self._settings.knowledge_retrieval_policy == "development_preview"
+                else RetrievalPolicy.STRICT
+            )
+            routed_result = await query_service.handle_query(
+                user_message,
+                conversation_history=prepared_history,
+                retrieval_policy=active_policy,
+                as_of_date=self._as_of_date,
+            )
+            chat_response = self._map_routed_result_to_chat_response(
+                routed=routed_result,
+                context_messages_used=len(prepared_history),
+            )
+            logger.info(
+                "Routed chat turn finished | route=%s reason=%s policy=%s retrieval=%s "
+                "generation=%s calcs=%d citations=%d requests=%d context_messages=%d "
+                "latency=%.3fs tokens=%d/%d/%d",
+                chat_response.query_route,
+                chat_response.routing_reason_code,
+                chat_response.retrieval_policy,
+                chat_response.retrieval_status,
+                chat_response.generation_status,
+                len(chat_response.calculations),
+                len(chat_response.knowledge_citations),
+                chat_response.inference_request_count,
+                len(prepared_history),
+                chat_response.latency_seconds or 0.0,
+                chat_response.usage.input_tokens if chat_response.usage else 0,
+                chat_response.usage.completion_tokens if chat_response.usage else 0,
+                chat_response.usage.total_tokens if chat_response.usage else 0,
+            )
+            return chat_response
+
+        # Path A (Default when routing disabled): Phase 3.4B Financial Tool Orchestration.
         if self._settings.enable_financial_tools:
             orchestrator = self._get_or_create_tool_orchestrator()
             orchestration_result = await orchestrator.run(

@@ -61,13 +61,31 @@ LIVE_MARKET_DATA_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:current|today'?s)\s+(?:closing\s+price|s&p\s*500\s+price|nifty\s+level|sensex\s+level|mortgage\s+rate|repo\s+rate)\b", re.IGNORECASE),
 )
 
-# Detects explicit queries targeting national tax/regulatory regimes outside our IN/US catalog.
+# Detects unmistakable non-catalog national tax/statutory agencies or accounts.
 UNSUPPORTED_JURISDICTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("UK", re.compile(r"\b(?:united kingdom|uk\s+(?:tax|isa|capital gains|pension)|hmrc)\b", re.IGNORECASE)),
-    ("Canada", re.compile(r"\b(?:canada|canadian\s+tax|tfsa|rrsp|cra\s+tax)\b", re.IGNORECASE)),
-    ("Australia", re.compile(r"\b(?:australia|australian\s+tax|superannuation|ato\s+tax)\b", re.IGNORECASE)),
-    ("Germany/EU", re.compile(r"\b(?:germany|german\s+tax|france\s+tax|european\s+union\s+tax)\b", re.IGNORECASE)),
+    ("UK", re.compile(r"\b(?:uk\s+(?:tax|isa|capital\s+gains?|pension|allowance)|hmrc|\bfca\b)\b", re.IGNORECASE)),
+    ("Canada", re.compile(r"\b(?:canadian\s+(?:tax|pension)|tfsa|rrsp|cra\s+tax|canada\s+revenue\s+agency)\b", re.IGNORECASE)),
+    ("Australia", re.compile(r"\b(?:australian\s+(?:tax|pension)|superannuation|ato\s+tax)\b", re.IGNORECASE)),
+    ("Germany/EU", re.compile(r"\b(?:german\s+tax|france\s+tax|french\s+tax|european\s+union\s+tax|eu\s+tax)\b", re.IGNORECASE)),
     ("Singapore", re.compile(r"\b(?:singapore\s+(?:tax|cpf)|iras\s+tax)\b", re.IGNORECASE)),
+)
+
+# Bare country names trigger unsupported_jurisdiction ONLY when paired with statutory/regulatory
+# context so universal math or investing questions ("I live in Canada — what is compound interest?")
+# are never falsely rejected as unsupported national regulation.
+BARE_UNSUPPORTED_COUNTRY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("UK", re.compile(r"\b(?:united\s+kingdom|\buk\b|britain|british)\b", re.IGNORECASE)),
+    ("Canada", re.compile(r"\b(?:canada|canadian)\b", re.IGNORECASE)),
+    ("Australia", re.compile(r"\b(?:australia|australian)\b", re.IGNORECASE)),
+    ("Germany/EU", re.compile(r"\b(?:germany|german|france|french|european\s+union)\b", re.IGNORECASE)),
+    ("Singapore", re.compile(r"\b(?:singapore)\b", re.IGNORECASE)),
+)
+
+REGULATORY_OR_STATUTORY_CONTEXT_PATTERN = re.compile(
+    r"\b(?:tax|taxes|taxation|filing|deduction|exemption|capital\s+gains?|residency|resident|"
+    r"pension|retirement\s+account|allowance|contribution\s+limit|regulation|regulatory|"
+    r"statute|statutory|law|rules?|regulator|mortgage\s+rules?|credit\s+score\s+rules?)\b",
+    re.IGNORECASE,
 )
 
 # Signals a jurisdiction-dependent statutory tax / filing question (NOT a general investing query).
@@ -92,10 +110,19 @@ EXPLICIT_YEAR_IN_QUERY_PATTERN = re.compile(
 
 
 def _detect_unsupported_jurisdiction_in_query(query: str) -> str | None:
-    """Return an unsupported country/region label if the query explicitly targets one."""
+    """Return an unsupported country/region label only when non-catalog regulation is targeted.
+
+    Always flags explicit foreign statutory institutions/accounts (HMRC, TFSA, RRSP, CPF),
+    while requiring regulatory/tax/statutory context before rejecting a bare country name
+    (e.g., "I live in Canada, explain compound interest" remains permitted!).
+    """
     for label, pattern in UNSUPPORTED_JURISDICTION_PATTERNS:
         if pattern.search(query):
             return label
+    if REGULATORY_OR_STATUTORY_CONTEXT_PATTERN.search(query):
+        for label, pattern in BARE_UNSUPPORTED_COUNTRY_PATTERNS:
+            if pattern.search(query):
+                return label
     return None
 
 

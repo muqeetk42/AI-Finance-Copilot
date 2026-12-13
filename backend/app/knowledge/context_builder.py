@@ -59,32 +59,38 @@ def _clip_text_to_token_budget(text: str, max_tokens: int) -> tuple[str, bool]:
 
 
 def _serialize_source_metadata_only(record: EvidenceSourceRecord) -> dict[str, Any]:
-    """Build compact prompt-facing metadata dictionary (excluding body text for overhead accounting)."""
+    """Build compact prompt-facing metadata dictionary (Phase 4.4 overhead optimization).
+
+    Omits verbose backend-only provenance fields (`chunk_id`, `document_id`, `document_version`,
+    `canonical_source_url`, `start_line..end_line`, `retrieval_date`, and `'not_applicable'` date
+    boilerplate) from the LLM payload while retaining EVERY field required for accurate grounded
+    reasoning and preserving complete provenance inside backend `EvidenceSourceRecord` & `ValidatedCitation`.
+    """
     payload: dict[str, Any] = {
         "source_id": record.source_id,
-        "document_id": record.document_id,
-        "chunk_id": record.chunk_id,
         "title": record.document_title,
         "publisher": record.publisher,
         "jurisdiction": record.jurisdiction.value,
-        "applicable_tax_or_financial_year": record.applicable_tax_or_financial_year,
-        "publication_date": _format_date_field(record.publication_date),
-        "last_updated_date": _format_date_field(record.last_updated_date),
-        "effective_from": _format_date_field(record.effective_from),
-        "effective_until": _format_date_field(record.effective_until),
         "review_status": record.review_status.value,
-        "applicability_status": record.applicability_status.value,
-        "untrusted_reference_data": True,
     }
+    if record.applicable_tax_or_financial_year.lower() != "not_applicable":
+        payload["tax_year"] = record.applicable_tax_or_financial_year
+    if record.effective_from != "not_applicable" or record.effective_until != "not_applicable":
+        payload["effective"] = (
+            f"{_format_date_field(record.effective_from)}.."
+            f"{_format_date_field(record.effective_until)}"
+        )
+    if record.is_historical:
+        payload["historical"] = True
     if record.freshness_warning:
-        payload["freshness_warning"] = record.freshness_warning
+        payload["warning"] = record.freshness_warning
     return payload
 
 
 def _serialize_full_source_entry(record: EvidenceSourceRecord) -> dict[str, Any]:
-    """Build full JSON object for a single evidence source passed into the prompt."""
+    """Build compact JSON object for a single evidence source passed into the prompt."""
     entry = _serialize_source_metadata_only(record)
-    entry["evidence_text"] = record.evidence_text
+    entry["text"] = record.evidence_text
     return entry
 
 
@@ -185,9 +191,9 @@ def build_evidence_context(
     active_config = config or EvidenceContextConfig()
     candidate_hits = list(retrieval_result.hits[: active_config.max_sources])
 
-    # Baseline overhead of the outer JSON wrapper structure (`{"sources":[]}` + tag framing).
+    # Baseline overhead of the outer JSON wrapper structure (`{"untrusted_reference_data":true,"sources":[]}` + tag framing).
     base_framing_overhead = estimate_token_count(
-        '<untrusted_reference_evidence format="json">{"sources":[]}</untrusted_reference_evidence>'
+        '<untrusted_reference_evidence format="json">{"untrusted_reference_data":true,"sources":[]}</untrusted_reference_evidence>'
     )
 
     selected_records: list[EvidenceSourceRecord] = []
@@ -244,7 +250,10 @@ def build_evidence_context(
 
     serialized_payload = _escape_json_for_xml_envelope(
         json.dumps(
-            {"sources": [_serialize_full_source_entry(rec) for rec in selected_records]},
+            {
+                "untrusted_reference_data": True,
+                "sources": [_serialize_full_source_entry(rec) for rec in selected_records],
+            },
             ensure_ascii=False,
             separators=(",", ":"),
         )

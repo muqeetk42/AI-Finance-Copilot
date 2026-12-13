@@ -44,7 +44,7 @@ def compute_catalog_fingerprint(
     chunking_config: ChunkingConfig,
     bm25_config: BM25Config,
 ) -> str:
-    """Compute a deterministic SHA-256 fingerprint detecting any catalog or config change."""
+    """Compute a deterministic SHA-256 fingerprint detecting any eligibility, metadata, or config change."""
     doc_records = sorted(
         (
             doc.metadata.document_id,
@@ -52,9 +52,20 @@ def compute_catalog_fingerprint(
             doc.metadata.content_checksum_sha256,
             doc.metadata.review_status.value,
             doc.metadata.jurisdiction.value,
+            doc.metadata.freshness_type.value,
+            doc.metadata.category.value,
             doc.metadata.applicable_tax_or_financial_year,
             str(doc.metadata.effective_from),
             str(doc.metadata.effective_until),
+            str(doc.metadata.publication_date),
+            str(doc.metadata.last_updated_date),
+            str(doc.metadata.retrieval_date),
+            doc.metadata.supersedes_document_id or "",
+            doc.metadata.title,
+            doc.metadata.publisher,
+            doc.metadata.canonical_source_url,
+            tuple(doc.metadata.topics),
+            tuple(doc.metadata.metadata_review_flags),
         )
         for doc in documents
     )
@@ -117,11 +128,12 @@ class LocalBM25Index:
 
         total_token_count = 0
         for chunk in self._chunks:
-            # Index title, section path, topic tags, and original chunk text for lexical recall
-            # while keeping `chunk.text` 100% unchanged for auditable citations.
+            # Index the chunk's own specific section heading once alongside `chunk.text`
+            # (which already begins with its breadcrumb path) plus curated topic tags once
+            # (so metaphor titles like "Save for a Rainy Day" stay discoverable under
+            # "emergency_fund") without triple-counting top-level document titles.
             searchable_text = (
-                f"{chunk.document_title}\n"
-                f"{' '.join(chunk.section_path)}\n"
+                f"{chunk.heading}\n"
                 f"{' '.join(chunk.topics)}\n"
                 f"{chunk.text}"
             )

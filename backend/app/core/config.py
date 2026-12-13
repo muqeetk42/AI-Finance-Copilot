@@ -57,14 +57,39 @@ def _parse_float_env(
     return max(parsed_value, minimum_value)
 
 
+# Supported server-side knowledge retrieval policies (`strict` is always default).
+SUPPORTED_KNOWLEDGE_POLICIES: frozenset[str] = frozenset({"strict", "development_preview"})
+
+
+def _parse_knowledge_policy_env(
+    variable_name: str,
+    *,
+    environment_name: str,
+) -> tuple[str, bool]:
+    """Parse KNOWLEDGE_RETRIEVAL_POLICY safely, blocking preview mode in production."""
+    raw_value = os.getenv(variable_name)
+    normalized = raw_value.strip().lower() if raw_value and raw_value.strip() else "strict"
+    if normalized not in SUPPORTED_KNOWLEDGE_POLICIES:
+        return "strict", False
+
+    # Production governance invariant: development_preview is NEVER allowed in production!
+    if normalized == "development_preview" and environment_name.strip().lower() in {
+        "production",
+        "prod",
+    }:
+        return "strict", True
+
+    return normalized, False
+
+
 class ApplicationSettings:
-    """Centralized runtime settings for the FastAPI server, LLM providers, and context caps."""
+    """Centralized runtime settings for the FastAPI server, LLM providers, routing, and RAG."""
 
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.3.4"
-        self.current_phase: str = "Phase 3.4B - Financial Tool Integration"
+        self.application_version: str = "0.4.5"
+        self.current_phase: str = "Phase 4.5 - Routing and RAG Chat Integration"
 
         # Server environment and local host defaults.
         self.environment_name: str = os.getenv("APP_ENV", "development").strip()
@@ -105,6 +130,10 @@ class ApplicationSettings:
         self.llm_max_retries: int = _parse_int_env(
             "LLM_MAX_RETRIES", default_value=0, minimum_value=0
         )
+        # Optional hard ceiling on live LLM requests per server process (0 = unlimited).
+        self.llm_max_session_live_requests: int = _parse_int_env(
+            "LLM_MAX_SESSION_LIVE_REQUESTS", default_value=0, minimum_value=0
+        )
 
         # Configurable multi-turn context window limits to control free-tier token usage.
         # 5 previous turns = up to 10 prior messages (user + assistant pairs).
@@ -119,6 +148,21 @@ class ApplicationSettings:
         # Enabled by default for local development; set ENABLE_FINANCIAL_TOOLS=false to disable.
         self.enable_financial_tools: bool = _parse_boolean_env(
             "ENABLE_FINANCIAL_TOOLS", default_value=True
+        )
+
+        # Phase 4.5 server-side feature flags (disabled by default to preserve Phase 3.4B behaviour).
+        self.enable_intelligent_routing: bool = _parse_boolean_env(
+            "ENABLE_INTELLIGENT_ROUTING", default_value=False
+        )
+        self.enable_knowledge_retrieval: bool = _parse_boolean_env(
+            "ENABLE_KNOWLEDGE_RETRIEVAL", default_value=False
+        )
+        (
+            self.knowledge_retrieval_policy,
+            self.preview_policy_blocked_in_production,
+        ) = _parse_knowledge_policy_env(
+            "KNOWLEDGE_RETRIEVAL_POLICY",
+            environment_name=self.environment_name,
         )
 
     @property

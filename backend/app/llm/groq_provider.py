@@ -198,6 +198,7 @@ class GroqLLMProvider(BaseLLMProvider):
         max_completion_tokens: int = 1536,
         timeout_seconds: float = 25.0,
         max_retries: int = 0,
+        max_session_requests: int = 0,
         async_client: Any | None = None,
     ) -> None:
         cleaned_api_key = api_key.strip()
@@ -222,6 +223,8 @@ class GroqLLMProvider(BaseLLMProvider):
         self._max_completion_tokens: int = max_completion_tokens
         self._timeout_seconds: float = timeout_seconds
         self._max_retries: int = max_retries
+        self._max_session_requests: int = max(0, int(max_session_requests))
+        self._session_request_count: int = 0
         self._owns_client: bool = async_client is None
 
         # Use an injected mock client during offline tests, or initialize AsyncGroq live.
@@ -246,6 +249,16 @@ class GroqLLMProvider(BaseLLMProvider):
     @property
     def is_mock(self) -> bool:
         return False
+
+    @property
+    def session_request_count(self) -> int:
+        """Number of upstream Groq inference calls attempted during this provider's lifetime."""
+        return self._session_request_count
+
+    @property
+    def max_session_requests(self) -> int:
+        """Configured hard session ceiling (0 means unlimited)."""
+        return self._max_session_requests
 
     def _build_provider_messages(
         self,
@@ -468,6 +481,22 @@ class GroqLLMProvider(BaseLLMProvider):
         allow_tool_calls: bool,
     ) -> LLMGenerationResult:
         """Invoke `AsyncGroq` (capturing rate-limit headers when available) and normalize output."""
+        # Programmatic session ceiling guard (used for controlled free-tier live E2E verification).
+        if (
+            self._max_session_requests > 0
+            and self._session_request_count >= self._max_session_requests
+        ):
+            logger.warning(
+                "Session live Groq request ceiling reached (%d/%d); blocking additional call.",
+                self._session_request_count,
+                self._max_session_requests,
+            )
+            raise LLMRateLimitError(
+                f"Configured session live AI request ceiling ({self._max_session_requests}) "
+                "has been reached. No additional upstream inference call was issued."
+            )
+
+        self._session_request_count += 1
         request_start_time = time.perf_counter()
         rate_limit_info: LLMRateLimitInfo | None = None
 

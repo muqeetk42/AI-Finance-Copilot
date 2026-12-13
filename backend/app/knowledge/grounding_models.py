@@ -77,12 +77,12 @@ class EvidenceContextConfig(KnowledgeBaseModel):
         ),
     )
     max_overhead_tokens: int = Field(
-        default=420,
-        ge=100,
+        default=320,
+        ge=80,
         le=1500,
         description=(
-            "Separate bounded heuristic token ceiling for structured source metadata, "
-            "dates, review flags, and JSON framing overhead."
+            "Separate bounded heuristic token ceiling for compact model-visible source metadata, "
+            "review flags, freshness warnings, and JSON framing overhead (compacted in Phase 4.4)."
         ),
     )
     max_sources: int = Field(

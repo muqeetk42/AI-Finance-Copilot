@@ -291,7 +291,11 @@ def compute_bm25_document_score(
             continue
         idf = compute_bm25_idf(total_documents, doc_freq)
         tf_component = (term_freq * (config.k1 + 1.0)) / (term_freq + config.k1 * length_norm)
-        total_score += q_count * idf * tf_component
+        # Down-weight purely grammatical glue words ('and', 'the', 'its', 'of') so accidental
+        # pronoun matches cannot outrank substantive section terms, while preserving negations
+        # and financial qualifiers ('not', 'no', 'without', 'before', 'after') at full 1.0 weight.
+        term_weight = 0.05 if term in NON_INFORMATIVE_GRAMMAR_WORDS else 1.0
+        total_score += term_weight * q_count * idf * tf_component
         matched_terms.add(term)
 
     return total_score, sorted(matched_terms)

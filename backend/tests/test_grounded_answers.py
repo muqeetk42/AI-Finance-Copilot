@@ -386,25 +386,32 @@ def test_evidence_context_serialization_escaping_and_dual_token_budgets(tmp_path
     assert retrieval_res.status == RetrievalStatus.EVIDENCE_FOUND
     assert len(retrieval_res.hits) == 2
 
-    # 1. Verify angle brackets inside serialized JSON are escaped (\u003c / \u003e).
+    # 1. Verify angle brackets inside serialized JSON are escaped (\u003c / \u003e) and compact
+    #    Phase 4.4 serialization omits verbose backend-only fields while keeping full backend records.
     ctx = build_evidence_context(
         question="Explain diversification and asset allocation.",
         retrieval_result=retrieval_res,
-        config=EvidenceContextConfig(max_evidence_tokens=650, max_overhead_tokens=420),
+        config=EvidenceContextConfig(max_evidence_tokens=650, max_overhead_tokens=320),
     )
     assert len(ctx.sources) == 2
     assert "</untrusted_reference_evidence>" not in ctx.serialized_evidence_json
     assert "\\u003c/untrusted_reference_evidence\\u003e" in ctx.serialized_evidence_json
     assert "<system>" not in ctx.serialized_evidence_json
     parsed_json = json.loads(ctx.serialized_evidence_json)
+    assert parsed_json["untrusted_reference_data"] is True
     assert [s["source_id"] for s in parsed_json["sources"]] == ["S1", "S2"]
-    assert all(s["untrusted_reference_data"] is True for s in parsed_json["sources"])
+    # Backend-only provenance fields stay out of the LLM JSON while remaining on EvidenceSourceRecord.
+    for llm_entry, backend_rec in zip(parsed_json["sources"], ctx.sources, strict=True):
+        assert "canonical_source_url" not in llm_entry
+        assert "chunk_id" not in llm_entry
+        assert backend_rec.canonical_source_url.startswith("https://")
+        assert backend_rec.chunk_id
 
     # 2. Verify tight overhead budget drops S2 cleanly even when evidence text budget is large.
     tight_overhead_ctx = build_evidence_context(
         question="Explain diversification and asset allocation.",
         retrieval_result=retrieval_res,
-        config=EvidenceContextConfig(max_evidence_tokens=650, max_overhead_tokens=140),
+        config=EvidenceContextConfig(max_evidence_tokens=650, max_overhead_tokens=85),
     )
     assert len(tight_overhead_ctx.sources) == 1
     assert tight_overhead_ctx.dropped_source_count == 1
@@ -413,7 +420,7 @@ def test_evidence_context_serialization_escaping_and_dual_token_budgets(tmp_path
     tight_text_ctx = build_evidence_context(
         question="Explain diversification and asset allocation.",
         retrieval_result=retrieval_res,
-        config=EvidenceContextConfig(max_evidence_tokens=100, max_overhead_tokens=420),
+        config=EvidenceContextConfig(max_evidence_tokens=100, max_overhead_tokens=320),
     )
     assert tight_text_ctx.estimated_evidence_text_tokens <= 100
 
@@ -897,3 +904,129 @@ def test_phase43_modules_preserve_strict_layer_isolation() -> None:
     for kf in knowledge_files:
         _audit_file(kf, forbidden_knowledge_roots, forbidden_knowledge_app)
     _audit_file(service_file, forbidden_service_roots, forbidden_service_app)
+
+
+# ------------------------------------------------------------------------------
+# 7. Phase 4.4 Regressions: Valid Citations != Factual Support, Chunk Quality & Fingerprint Audit
+# ------------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_valid_citation_syntax_with_unsupported_claim_still_carries_factual_limitation(
+    tmp_path: Path,
+) -> None:
+    """Explicit Phase 4.4 regression: valid [S1] syntax must NEVER be treated as semantic factual proof.
+
+    Simulates a model citing a real retrieved source `[S1]` while making a claim NOT supported
+    by `[S1]`'s text (e.g., promising a guaranteed 12% return). Syntax validation passes (`VALID`),
+    and the structured result explicitly preserves `retrieved_evidence` separately alongside
+    `CITATION_FACTUAL_SUPPORT_LIMITATION` so callers/auditors never equate valid IDs with truth.
+    """
+    catalog = _write_fixture_catalog(
+        tmp_path,
+        [
+            _doc_entry(
+                document_id="fx-fact-gap-v1",
+                title="Diversification Basics",
+                content=(
+                    "# Diversification Basics\n\n"
+                    "Diversification spreads investments across different asset classes to help reduce "
+                    "single-security concentration risk, though it cannot guarantee against market loss."
+                ),
+                review_status="approved",
+            ),
+            *[
+                _doc_entry(
+                    document_id=f"fx-bg-fg-{i}-v1",
+                    title=f"Checking Ledger {i}",
+                    content=(
+                        f"# Checking Ledger {i}\n\n"
+                        f"Monthly utility payments, debit card statements, and payroll direct deposits {i}."
+                    ),
+                    review_status="approved",
+                )
+                for i in range(1, 5)
+            ],
+        ],
+    )
+    retriever = LocalKnowledgeRetriever(catalog)
+    # Model attaches valid [S1] to a factually unsupported claim NOT present in S1.
+    provider = RecordingMockLLMProvider(
+        response_text="Diversification guarantees a constant 12% annual return with zero downside risk [S1]."
+    )
+    service = GroundedAnswerService(retriever=retriever, llm_provider=provider)
+
+    result = await service.generate_grounded_answer(
+        "Does diversification guarantee returns?",
+        filters=RetrievalFilters(policy=RetrievalPolicy.STRICT, as_of_date=AS_OF_REFERENCE),
+    )
+
+    assert result.citation_validation.status == CitationValidationStatus.VALID
+    # Explicitly preserves the non-equivalence warning and raw source evidence for semantic audit.
+    assert "do NOT independently prove complete factual accuracy" in (
+        result.citation_validation.factual_support_limitation_note
+    )
+    assert CITATION_FACTUAL_SUPPORT_LIMITATION in result.factual_verification_limitations
+    assert "cannot guarantee against market loss" in result.retrieved_evidence[0].evidence_text
+    assert result.retrieved_evidence[0].evidence_text != result.answer_text
+
+
+def test_chunk_quality_excludes_toc_and_link_directories_while_preserving_short_qualifications() -> None:
+    """Phase 4.4 chunking removes TOC stubs & directory cards while preserving IRS short-term gain Note."""
+    from app.knowledge import LocalBM25Index
+
+    catalog = KnowledgeCatalog.from_directory(
+        DEFAULT_KNOWLEDGE_DATA_DIR,
+        as_of_date=AS_OF_REFERENCE,
+        strict=True,
+    )
+    idx = LocalBM25Index.from_catalog(catalog)
+
+    # 1. Pure in-page TOC stub (23t) & Additional Information directory blocks are excluded.
+    assert not any(
+        c.document_id == "sec-asset-allocation-diversification-v1" and c.estimated_tokens < 40
+        for c in idx.chunks
+    )
+    assert not any("Additional Information" in c.source_location for c in idx.chunks)
+    assert not any("Investing Quiz" in c.source_location for c in idx.chunks)
+
+    # 2. Short critical IRS qualification Note is PRESERVED intact inside its parent chunk!
+    irs_chunks = [c for c in idx.chunks if c.document_id == "irs-capital-gains-topic409-v1"]
+    assert any(
+        "Net short-term capital gains are subject to taxation as ordinary income at graduated tax rates."
+        in c.text
+        for c in irs_chunks
+    )
+
+
+def test_index_fingerprint_detects_eligibility_metadata_changes(tmp_path: Path) -> None:
+    """Phase 4.4 Section 9 audit: changing freshness_type or category must trigger index rebuild."""
+    from app.knowledge import LocalBM25Index
+
+    entry_v1 = _doc_entry(
+        document_id="fx-fp-v1",
+        title="Tax Guide",
+        jurisdiction="us",
+        category="taxation_and_jurisdiction",
+        freshness_type="evergreen",
+        content=(
+            "# Tax Guide\n\n"
+            "Understanding tax-year boundaries and filing rules prevents late-filing penalties."
+        ),
+    )
+    cat_v1 = _write_fixture_catalog(tmp_path / "kb1", [entry_v1])
+    idx = LocalBM25Index.from_catalog(cat_v1)
+    assert idx.needs_rebuild(cat_v1) is False
+
+    # Mutate `freshness_type` ONLY (same text/checksum) -> MUST require rebuild!
+    entry_v2 = dict(entry_v1)
+    entry_v2["freshness_type"] = "time_sensitive"
+    cat_v2 = _write_fixture_catalog(tmp_path / "kb2", [entry_v2])
+    assert idx.needs_rebuild(cat_v2) is True
+
+    # Mutate `category` ONLY -> MUST require rebuild!
+    entry_v3 = dict(entry_v1)
+    entry_v3["category"] = "tax_year_and_dates"
+    cat_v3 = _write_fixture_catalog(tmp_path / "kb3", [entry_v3])
+    assert idx.needs_rebuild(cat_v3) is True
+

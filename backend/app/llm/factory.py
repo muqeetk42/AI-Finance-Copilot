@@ -40,6 +40,7 @@ def create_llm_provider(settings: ApplicationSettings) -> BaseLLMProvider:
             max_completion_tokens=settings.llm_max_completion_tokens,
             timeout_seconds=settings.llm_timeout_seconds,
             max_retries=settings.llm_max_retries,
+            max_session_requests=settings.llm_max_session_live_requests,
         )
 
     supported_list = ", ".join(SUPPORTED_LLM_PROVIDERS)
