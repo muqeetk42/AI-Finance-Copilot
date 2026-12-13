@@ -14,17 +14,22 @@ An experimental AI-powered financial education assistant built with a modular, r
 
 ---
 
-## Current Status: Phase 4.3 — Standalone Grounded Answer Generation & Citation Handling
+## Current Status: Phase 4.6 — End-to-End Financial Intelligence, Routing & RAG Evaluation
 
-- **Standalone Grounded Answer Generation & Citation Validation (`backend/app/knowledge/grounding_models.py`, `context_builder.py`, `citations.py`, `backend/app/services/grounded_answer_service.py`)** — Connects `LocalKnowledgeRetriever` to GPT-OSS 120B (`openai/gpt-oss-120b` via Groq) through a standalone, single-inference-call grounded workflow (NOT yet wired into `/chat` or the frontend). Retains `STRICT` as the default policy (abstaining with `0` LLM calls while all 20 real documents remain `pending_human_review`), enforces separate heuristic budgets for chunk text (`650` est. tokens) and JSON metadata framing (`420` est. tokens), escapes `<`/`>` inside JSON-serialized untrusted reference data, strictly validates backend-assigned `[S1]`/`[S2]` inline citations (rejecting fabricated, malformed, unverified-URL, or missing citations without silent stripping), falls back safely to deterministic evidence-only summaries on citation or provider failures, and adds an opt-in `min_relative_score_ratio` retrieval experiment parameter (default `None`). Verified with 20 offline tests (`155/155` backend `pytest` passing) and a controlled 6-scenario live-preview / zero-inference pass (`3/4` Groq calls). See [docs/knowledge_base.md](./docs/knowledge_base.md).
-- **Deterministic Heading-Aware Chunking & Local BM25 Retrieval Engine (`backend/app/knowledge/`)** — Standalone, provider-independent local retrieval engine over our 20-document curated knowledge base (`66,367` bytes -> `65` chunks, `avg=266.62` est. tokens, `1,765` normalized terms, `~105 ms` build, `~1.27 MB` estimated RAM, `<1 ms` avg query latency, zero additional dependencies or vector databases). Features heading-aware Markdown chunking with exact line provenance, pure-Python Okapi BM25 ranking preserving financial terminology and negations, strict metadata-first pre-filtering, two explicit review-status policies (`strict` vs. `development_preview`), overlap pruning, and `400–700` estimated context-token budgeting. Evaluated offline against a 21-query labelled benchmark (`backend/evaluations/knowledge_retrieval_benchmark.json`) and standalone CLI (`backend/scripts/test_knowledge_retrieval.py`).
-- **Curated Authoritative Financial Knowledge Base (`backend/app/knowledge/` & `backend/data/knowledge/`)** — Standalone, versioned, offline-validated local catalog of **20 authoritative documents** acquired from 5 official portals (US SEC Investor.gov, US IRS, Reserve Bank of India, SEBI Investor Education, and Income Tax Department of India) covering budgeting, emergency funds, compounding, inflation/purchasing power, loans/borrowing, mutual funds, ETFs, index/passive vs. active investing, diversification, risk/horizons, investment fraud, retirement basics, and India/US tax jurisdiction & tax-year terminology. Includes strict Pydantic metadata models, approved-domain and sovereign-jurisdiction enforcement, explicit `"unknown"` date tracking, `metadata_review_flags`, expiration/historical-year applicability checks, SHA-256 checksums, path-traversal protection, transparently logged acquisition failures, a 20-document human-review checklist, and standalone CLI validator (`backend/scripts/validate_knowledge_base.py`).
-- **Phase 3.5 50-Case Benchmark Suite & Multi-Dimensional Scoring Engine (`backend/evaluations/`)** — Evaluates the real `ChatService` + `ChatRequest` pipeline (`ENABLE_FINANCIAL_TOOLS=true`) across 50 curated cases: Stage A (`financial_questions.json`, 20 original Phase 2.2 questions preserved verbatim), Stage B (`financial_tools_benchmark.json`, 15 independently verified calculator cases — 3 per registered calculator), and Stage C (`financial_reliability_benchmark.json`, 15 reliability, multi-turn, safety, and deterministic adversarial/failure scenarios). Includes non-LLM-self-grading 9-dimension deterministic scoring (`scoring.py`), rate-limit header pacing, hard live request budgets (`max 20` requests), and timestamped JSON + Markdown evaluation reports (`backend/evaluations/results/`).
-- **Tool-Enabled Multi-Turn Chat Pipeline (`backend/` + `frontend/`)** — `ChatService` integrates `FinancialToolOrchestrator` behind the configurable `ENABLE_FINANCIAL_TOOLS` feature flag (enabled by default in local development; set `ENABLE_FINANCIAL_TOOLS=false` to return to direct non-tool chat). Preserves `POST /chat`, stateless multi-turn history (`5` turns / `8,000` chars), `New Chat` reset (`AbortController` + session guard), swappable `LLM_PROVIDER=groq|mock` abstraction, and synchronized OpenAPI contract ([shared/contracts/openapi.json](./shared/contracts/openapi.json)).
-- **Structured Financial Calculation Cards & Safe UI (`frontend/src/components/CalculationCard.tsx`, `SafeFormattedText.tsx`, `lib/formatting.ts`)** — Renders dedicated responsive cards for all five deterministic calculators directly from backend structured exact-`Decimal` outputs (never scraped from AI prose), preserves exact precision via pure string formatting (zero JS floating-point conversion), stays currency-neutral unless an unambiguous currency is present, resolves `**bold**` markers safely without `dangerouslySetInnerHTML`, and displays deterministic fallback summaries and sanitized tool failure notices cleanly.
-- **Optimized Bounded Native Tool Orchestrator (`backend/app/services/tool_orchestrator.py`) & Rate-Limit-Aware Provider Layer (`backend/app/llm/`)** — Uses Groq-hosted `openai/gpt-oss-120b` (`reasoning_effort="low"`, `include_reasoning=False`, `max_retries=0`, `max 2` inference calls / `1` tool round / `3` calculator calls per turn, invoked-only Round-2 schemas with `tool_choice="none"`, sanitized `x-ratelimit-*` / `retry-after` header capture, and automatic deterministic formatter fallback when Round 2 fails, truncates, or lacks quota).
-- **Provider-Independent Financial Tools & Deterministic Calculation Engine (`backend/app/tools/` & `backend/app/finance/`)** — Five 50-digit `Decimal` calculators (`calculate_compound_interest`, `calculate_recurring_investment`, `calculate_loan_emi`, `calculate_emergency_fund`, `calculate_savings_goal`), flat JSON schema exporter, secure allowlisted dispatcher, and provider-independent deterministic formatter. See [docs/financial_calculators.md](./docs/financial_calculators.md).
-- **Deferred for Future Phases** — Phase 4.4+ integration of grounded RAG + citations into `/chat` and the frontend UI, human sign-off promotion of knowledge documents, persistent conversation memory, authentication, databases, charting libraries, and dashboards remain intentionally unimplemented.
+- **Phase 4.6 50-Case Integrated Evaluation Suite & 14-Dimension Scorer (`backend/evaluations/e2e_evaluation_dataset.json`, `e2e_scoring.py`, `run_e2e_evaluation.py`)** — Evaluates the frozen Phase 4.5 FastAPI `/chat` + `ChatService` pipeline without tuning production prompts or routing rules. Separates `15` existing regression cases from `35` newly authored held-out cases, scores all `14` quality dimensions independently (`PASS` / `PARTIAL` / `FAIL` / `NOT_APPLICABLE` / `NEEDS_HUMAN_REVIEW`, never one inflated overall `%`), enforces anti-gaming invariants (valid `[S#]` syntax never auto-passes `claim_level_factual_support`; exact numerical output never auto-passes `parameter_extraction`), caps live runs programmatically (`<= 16` attempted Groq calls, zero auto-retries), tracks pacing separately from inference latency, and saves timestamped JSON + Markdown artifacts in `backend/evaluations/results/`.
+- **Human-Review Packet & Prioritized Phase 5 Verification Requirements (`docs/human_review_packet_neutral.md`, `docs/knowledge_base.md`)** — Prepares a detailed human-review packet for the four `jurisdiction_neutral` SEC documents (`sec-budgeting-finances-v1`, `sec-compound-interest-v1`, `sec-high-interest-debt-v1`, `sec-asset-allocation-diversification-v1`) flagging real content/jurisdiction subtleties while keeping all `20` real documents in `pending_human_review`. Prioritizes Phase 5 verification requirements directly from observed Phase 4.6 empirical findings (currency drift in Round-2 prose, cross-source citation misattribution, uncited parametric additions, and held-out routing keyword gaps).
+- **Integrated Routing, Deterministic Calculators & Local BM25 RAG (`backend/` + `frontend/`)** — Connects `FinancialQueryRouter`, `FinancialQueryService`, `FinancialToolOrchestrator` (five 50-digit `Decimal` calculators), and `GroundedAnswerService` (`20` authoritative docs, `61` searchable chunks, `109.85 KB` disk, `1.542 MB` incremental RAM) into `ChatService` behind explicit opt-in defaults (`ENABLE_INTELLIGENT_ROUTING=false`, `ENABLE_KNOWLEDGE_RETRIEVAL=false`, `KNOWLEDGE_RETRIEVAL_POLICY=strict`). Frontend renders separated `CalculationCard`s, backend-resolved `https:`-only `KnowledgeSources` cards, XSS-safe `[S#]` inline chips, governance warnings, and verified `375x812` mobile layout. Passes **185 offline backend tests**, **14 offline frontend tests**, `tsc --noEmit`, and `next build`.
+- **Known Frontend Security Blocker Preserved Honestly:** `npm audit` reports `2` vulnerabilities (`1` moderate, `1` high) in `postcss <=8.5.22` via `next@15.5.29` (fix requires breaking upgrade to `next@16.5.1`). Preserved as a pre-deployment blocker without performing an unrelated breaking upgrade during evaluation.
+- **Planned Phase 6 Future Product Requirements (Recorded Only — Intentionally Unimplemented):**
+  - Relational database foundation (**MySQL versus PostgreSQL remains undecided**).
+  - User registration and login.
+  - Customer financial onboarding.
+  - Persistent user financial profiles.
+  - Saved conversations.
+  - Consent-controlled personalization.
+  - Financial dashboards and goals.
+  - Customer privacy and authorization.
+  - Subscription and billing management.
 
 ---
 
@@ -60,9 +65,13 @@ Copy-Item .env.example .env
 # Edit backend/.env locally:
 #   - For live Groq inference: set LLM_PROVIDER=groq, GROQ_API_KEY=<your_key>, GROQ_MODEL=openai/gpt-oss-120b
 #   - For offline mock mode:   set LLM_PROVIDER=mock
+#   - Optional Phase 4.5 opt-in (both disabled by default to preserve Phase 3.4B behaviour):
+#       ENABLE_INTELLIGENT_ROUTING=true
+#       ENABLE_KNOWLEDGE_RETRIEVAL=true
+#       KNOWLEDGE_RETRIEVAL_POLICY=strict   # or "development_preview" in non-prod local dev only
 #   - Optional context caps:   LLM_MAX_HISTORY_TURNS=5, LLM_MAX_CONTEXT_CHARS=8000
 
-# 5. Run all offline backend tests (tools + finance engine + API + LLM; zero live API calls)
+# 5. Run all offline backend tests (routing + RAG + tools + finance engine + API + LLM; zero live API calls)
 pytest -v
 
 # 6. Start the FastAPI server on http://127.0.0.1:8000
@@ -70,7 +79,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Once running, you can verify:
-- **Health check (shows `llm_connected`, `llm_provider`, `model`):** `http://127.0.0.1:8000/health`
+- **Health check (shows `llm_connected`, `financial_tools_enabled`, `intelligent_routing_enabled`, `knowledge_retrieval_enabled`, `knowledge_retrieval_policy`):** `http://127.0.0.1:8000/health`
 - **Interactive Swagger UI:** `http://127.0.0.1:8000/docs`
 - **Live OpenAPI JSON:** `http://127.0.0.1:8000/openapi.json`
 
@@ -104,11 +113,16 @@ Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.
 
 ## Standalone Tools, Benchmarks & Documentation
 
-- **Authoritative knowledge base, retrieval, grounded generation & debugging guide (Phase 4.1–4.3):** [docs/knowledge_base.md](./docs/knowledge_base.md)
+- **Authoritative knowledge base, retrieval, grounding, routing, Phase 4.5–4.6 integration & debugging guide:** [docs/knowledge_base.md](./docs/knowledge_base.md)
+- **Human-review packet for the 4 jurisdiction-neutral SEC documents (Phase 4.6):** [docs/human_review_packet_neutral.md](./docs/human_review_packet_neutral.md)
+- **Run Phase 4.6 50-case offline integrated evaluation (0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_e2e_evaluation.py --mode offline`
+- **Run Phase 4.6 controlled live evaluation pilot (hard max 16 Groq calls, 0 auto-retries):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_e2e_evaluation.py --mode live-pilot --max-live-requests 16`
+- **Start offline mocked FastAPI server for zero-quota browser UI & mobile evaluation:** `.\backend\.venv\Scripts\python.exe .\backend\scripts\run_mock_browser_eval_server.py`
 - **Validate local financial knowledge base (offline, 0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\validate_knowledge_base.py --as-of 2026-12-12`
 - **Run 21-query local BM25 retrieval benchmark (offline, 0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_knowledge_retrieval.py`
+- **Run 30-case deterministic query routing benchmark (offline, 0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_query_routing.py`
 - **Run standalone grounded answer verification (offline mock dry-run, 0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_grounded_answers.py --mode offline-mock`
-- **Run controlled live grounded preview verification (max 4 Groq calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_grounded_answers.py --mode live-preview --max-live-requests 4`
+- **Run controlled live grounded preview verification (max 3 Groq calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_grounded_answers.py --mode live-preview --max-live-requests 3`
 - **Financial calculators, tool layer & Phase 3.3 orchestration reference:** [docs/financial_calculators.md](./docs/financial_calculators.md)
 - **Standalone tool-calling verification (dry run, 0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_financial_tool_calling.py --dry-run`
 - **Standalone tool-calling verification (live, max 6 Groq calls):** `.\backend\.venv\Scripts\python.exe .\backend\scripts\test_financial_tool_calling.py`

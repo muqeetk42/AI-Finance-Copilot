@@ -1,8 +1,8 @@
-# Finance Copilot — Authoritative Financial Knowledge Base, Retrieval & Grounded Answers (Phase 4.1–4.3)
+# Finance Copilot — Authoritative Financial Knowledge Base, Retrieval, Grounding & Query Routing (Phase 4.1–4.4)
 
-This document defines the architecture, metadata schema, jurisdiction/freshness governance, copyright policy, deterministic heading-aware chunking, Okapi BM25 lexical retrieval engine, standalone grounded answer generation + citation validation pipeline, developer debugging guide, and human-review checklist for Finance Copilot's curated local financial knowledge base.
+This document defines the architecture, metadata schema, jurisdiction/freshness governance, copyright policy, deterministic heading-aware chunking, Okapi BM25 lexical retrieval engine, standalone grounded answer generation + citation validation pipeline, deterministic financial query router (`FinancialQueryRouter` + `FinancialQueryService`), developer debugging guide, and human-review checklist for Finance Copilot's curated local financial knowledge subsystem.
 
-> **Phase 4.3 Scope Boundary:** This subsystem provides standalone offline document curation, governance validation, heading-aware chunking, in-memory Okapi BM25 retrieval, bounded JSON-escaped evidence framing, single-call grounded generation, and strict `[S#]` citation validation. Integration into `/chat`, frontend citation UI, embeddings, vector databases, and automatic document approval remain intentionally deferred to Phase 4.4+.
+> **Phase 4.4 Scope Boundary:** All retrieval, grounding, citation validation, and intelligent query-routing components operate standalone in `backend/app/knowledge/` and `backend/app/services/`. Integration into `/chat`, frontend citation UI, embeddings, vector databases, live market feeds, and automatic document approval remain intentionally deferred to Phase 4.5+.
 
 ---
 
@@ -302,13 +302,107 @@ Explain compound interest and the Rule of 72.
 ### Suggested Debugger Breakpoints (VS Code / Python `pdb`)
 
 1. **Retrieval & Eligibility:** `backend/app/knowledge/retrieval.py` -> inside `LocalKnowledgeRetriever._is_chunk_eligible()` and after `self._index.score_eligible_chunks()` to inspect why chunks passed or failed metadata pre-filtering and BM25 score/coverage thresholds.
-2. **Evidence Framing & Budgets:** `backend/app/knowledge/context_builder.py` -> inside `build_evidence_context()` loop right before appending `candidate_record` to watch `evidence_tokens_used`, `overhead_tokens_used`, and `\u003c`/`\u003e` JSON escaping.
+2. **Evidence Framing & Budgets:** `backend/app/knowledge/context_builder.py` -> inside `build_evidence_context()` loop right before appending `candidate_record` to watch `evidence_tokens_used`, `overhead_tokens_used` (Phase 4.4 compact JSON), and `\u003c`/`\u003e` JSON escaping.
 3. **Single-Call Generation Boundary:** `backend/app/services/grounded_answer_service.py` -> right before `await self._llm_provider.generate_response(...)` to verify zero-inference short-circuits, exact `prompt_user_message`, and `system_prompt`.
 4. **Citation Verification & Fallback:** `backend/app/knowledge/citations.py` -> inside `validate_answer_citations()` at the bracket-parsing loop and URL check, plus `grounded_answer_service.py` right after `if not citation_report.is_valid:` to trace fallback construction.
 
 ---
 
-## 8. Human-Review Checklist (All 20 Knowledge Documents)
+## 8. Phase 4.4 Intelligent Financial Query Router & Standalone Coordinator
+
+### Router & Coordinator Responsibilities
+
+| File | Primary Class / Function | Responsibility |
+| --- | --- | --- |
+| `backend/app/services/route_models.py` | `QueryRoute`, `RoutingBudget`, `RouteDecision`, `RoutedQueryResult` | Typed immutable routing decisions (explicitly NOT calibrated probabilities) and combined execution results keeping calculator outputs, RAG citations, and AI prose strictly separate. |
+| `backend/app/services/query_router.py` | `FinancialQueryRouter.route()` | Deterministic, zero-LLM-cost rule engine classifying questions (plus prior **user** turns only) across 6 routes with explainable `reason_code`, `jurisdiction_filter`, `requested_tax_or_financial_year`, `missing_information`, `detected_calculators`, and `subtasks`. |
+| `backend/app/services/financial_query_service.py` | `FinancialQueryService.handle_query()` | Standalone coordinator validating conversation history, calling `FinancialQueryRouter`, and delegating to `BaseLLMProvider`, `FinancialToolOrchestrator`, `GroundedAnswerService`, or deterministic zero-call responders under strict request ceilings. |
+| `backend/evaluations/query_routing_benchmark.json` | 30 labelled routing cases | 15 development + 15 held-out cases across all 6 routes, multi-turn follow-ups, traps, and adversarial prompts. |
+| `backend/scripts/test_query_routing.py` | `evaluate_routing_benchmark()` / CLI | Offline routing benchmark runner and single-query routing inspector (`--question`, `--json`). |
+
+### Deterministic Routing Decision Flow & Shared Inference Budget
+
+```text
+  User Question + Validated Conversation History (user turns ONLY for context)
+                                     │
+                                     ▼
+                  FinancialQueryRouter.route() [0 LLM calls]
+                                     │
+    ┌────────────────────────────────┼────────────────────────────────────┐
+    ▼                                ▼                                    ▼
+  Priority 0–1:                    Priority 2–4:                       Priority 5–7:
+  • Prompt injection / override    • Statutory tax missing country/yr  • Separable calc + knowledge
+  • Live market / FX / rates       • Conflicting currencies ($ + ₹)      -> COMBINED (<= 2 calls)
+  • Unsupported country (UK/CA/…)  • Ambiguous numeric choices         • Supported calc only
+  • Exact tax bill / options / IRR • Missing calculator slots            -> FINANCIAL_TOOLS (<= 2 calls)
+    -> UNSUPPORTED_REQUEST         • Vague underspecified prompt       • Knowledge / tax concept
+       [0 LLM calls]                 -> CLARIFICATION_REQUIRED           -> KNOWLEDGE_RETRIEVAL (<= 1 call)
+                                        [0 LLM calls]                  • Greeting / general finance
+                                                                         -> DIRECT_LLM (<= 1 call)
+```
+
+| Route | Existing Service Invoked | Max LLM Calls | Tool Schemas | RAG Context | Notes |
+| --- | --- | ---: | --- | --- | --- |
+| `UNSUPPORTED_REQUEST` | None (deterministic boundary) | **0** | No | No | Never degrades unsupported regulatory/live-price/injection requests into unrestricted LLM prose. |
+| `CLARIFICATION_REQUIRED` | None (deterministic clarification) | **0** | No | No | Never infers country from `$`/`₹` or client-supplied `assistant` messages. |
+| `DIRECT_LLM` | `BaseLLMProvider.generate_response()` | **1** | No | No | Uses `FINANCIAL_COPILOT_SYSTEM_PROMPT`; zero unnecessary tool schemas or RAG overhead. |
+| `FINANCIAL_TOOLS` | `FinancialToolOrchestrator.run()` | **2** | Yes (5 calculators) | No | Exact 50-digit `Decimal` preservation; zero unnecessary knowledge retrieval. |
+| `KNOWLEDGE_RETRIEVAL` | `GroundedAnswerService.generate_grounded_answer()` | **1** | No | Yes | Preserves `RetrievalPolicy.STRICT` as default; zero calls if docs unreviewed/insufficient. |
+| `COMBINED` | 1-call `FinancialToolOrchestrator(max_inference_requests=1)` + `GroundedAnswerService` | **2 (shared)** | Yes (1 call + deterministic summary) | Yes (<= 1 call) | Uses deterministic calculator summary instead of Round-2 tool prose so total stays `<= 2`, keeping `calculator_result` and `grounded_result` completely separate. |
+
+### Example Structured Routing Decision JSON
+
+```json
+{
+  "route": "combined",
+  "reason_code": "combined_calculation_and_knowledge",
+  "explanation": "Detected separable deterministic calculation and financial knowledge subtasks; executing under a shared maximum 2-inference-request budget.",
+  "required_capabilities": ["deterministic_calculators", "knowledge_retrieval", "grounded_citations"],
+  "detected_calculators": ["calculate_compound_interest"],
+  "jurisdiction_filter": null,
+  "requested_tax_or_financial_year": null,
+  "missing_information": [],
+  "ambiguity_indicators": [],
+  "used_conversation_context": false,
+  "execution_budget": {
+    "max_inference_requests": 2,
+    "max_tool_rounds": 1,
+    "max_tool_calls": 3,
+    "allows_knowledge_retrieval": true
+  },
+  "subtasks": {
+    "calculation_query": "Calculate the future value of $1,000 at 5% annual compound interest for 3 years",
+    "knowledge_query": "explain what the Rule of 72 is."
+  },
+  "routing_note": "Deterministic rule-based routing decision; NOT a calibrated confidence probability."
+}
+```
+
+### Debugging Commands, Breakpoints & Error Triage
+
+```powershell
+# Run the 30-case offline routing benchmark (0 live API calls)
+.\backend\.venv\Scripts\python.exe .\backend\scripts\test_query_routing.py
+
+# Inspect exact routing decision JSON for a single question
+.\backend\.venv\Scripts\python.exe .\backend\scripts\test_query_routing.py --question "Calculate the monthly EMI on a $15,000 loan at 8% for 36 months, and explain how reducing balance works in India."
+
+# Run full offline backend tests (including router, grounding, retrieval, calculators, API)
+.\backend\.venv\Scripts\python.exe -m pytest backend\tests -v
+```
+
+- **Suggested Router Breakpoints:**
+  1. `backend/app/services/query_router.py` -> inside `FinancialQueryRouter.route()` right after `resolved_jurisdiction` / `resolved_tax_year` and right before `wants_calculation` / `wants_knowledge_alongside_calc` to trace multi-intent splitting and slot validation.
+  2. `backend/app/services/financial_query_service.py` -> inside `FinancialQueryService.handle_query()` at `decision = self._router.route(...)` and inside the `COMBINED` block (`calc_res`, `grounded_res`) to verify `total_inference_requests <= 2`.
+- **How to Diagnose Incorrect Routing vs. Retrieval vs. Generation vs. Citation Errors:**
+  1. **Routing Error:** Run `test_query_routing.py --question "..."` first. Check `route`, `reason_code`, `detected_calculators`, `jurisdiction_filter`, `requested_tax_or_financial_year`, and `missing_information`.
+  2. **Retrieval Error:** Run `test_knowledge_retrieval.py --query "..." --preview`. If wrong chunks rank #1 or `status="insufficient_evidence"`, inspect `chunking.py` (section filtering/coalescing), `indexing.py` (BM25 terms), and `retrieval.py` (eligibility filters).
+  3. **Generation / Provider Error:** Check `grounded_result.error_code` (`request_timeout`, `rate_limit_exceeded`, `response_truncated`, `empty_response`) and `token_usage` — these trigger deterministic `evidence_only_fallback`.
+  4. **Citation Syntax vs. Semantic Factual-Support Error:** Check `citation_validation.status` (`missing_citations` or `invalid_or_fabricated_citations` indicates syntax/ID failure caught by `citations.py`). If `citation_validation.status == "valid"`, **still** compare `answer_text` claim-by-claim against `retrieved_evidence[i].evidence_text` — cross-source misattribution (e.g., citing `[S2]` for a fact in `[S1]`) or uncited parametric extrapolation is a *semantic grounding* gap that syntax checking alone cannot detect.
+
+---
+
+## 9. Human-Review Checklist (All 20 Knowledge Documents)
 
 Every document below is currently in **`pending_human_review`** status and **cannot** be retrieved under the default `STRICT` policy until a qualified human reviewer completes all four verification checks and updates `review_status` in `backend/data/knowledge/manifest.json`:
 
@@ -339,3 +433,224 @@ Every document below is currently in **`pending_human_review`** status and **can
 | 18 | `sebi-due-diligence-v1` | SEBI Investor Education | `in` | `evergreen` | `not_applicable` | Verify due diligence & anti-scam notes against SEBI portal terms. | `[ ] Pending` |
 | 19 | `incometax-in-salaried-ay2026-27-v1` | Income Tax Dept. of India | `in` | `time_sensitive` | `AY 2026-27 (FY 2025-26)` | **FLAGGED:** `effective_from/until=unknown` (AY filing window != statutory effective dates). Verify against Finance Act provisions & portal terms. | `[ ] Pending` |
 | 20 | `incometax-in-non-resident-ay2026-27-v1` | Income Tax Dept. of India | `in` | `time_sensitive` | `AY 2026-27 (FY 2025-26)` | **FLAGGED:** `effective_from/until=unknown` (e.g., Section 6(1A) effective from AY 2021-22). Verify residency day-count rules & portal terms. | `[ ] Pending` |
+
+### Step-by-Step Human-Review & Source-Approval Workflow
+
+No script or LLM may promote documents to `approved`. To approve an individual document for `STRICT` mode:
+
+1. Open the document's `canonical_source_url` in a browser and compare the official source against the local Markdown file under `backend/data/knowledge/documents/`.
+2. Complete **Checks A–D** above (source fidelity, jurisdiction accuracy, temporal/regulatory currency & `metadata_review_flags`, and licensing/copyright compliance).
+3. Edit **only that verified record** in `backend/data/knowledge/manifest.json`:
+   - Change `"review_status": "pending_human_review"` to `"review_status": "approved"`.
+   - Update any verified `effective_from` / `effective_until` dates (leave `"unknown"` if the official page does not state statutory dates; never invent dates).
+   - If the text body was corrected, recompute and update `content_checksum_sha256` cleanly.
+4. Run `.\backend\.venv\Scripts\python.exe .\backend\scripts\validate_knowledge_base.py` and confirm `Overall Integrity : VALID (0 blocking errors)`.
+5. Restart the FastAPI server (or let `LocalKnowledgeRetriever.rebuild_index_if_changed()` detect the updated catalog fingerprint) and verify the approved document serves under `KNOWLEDGE_RETRIEVAL_POLICY=strict` with `approved_for_production_use: true`.
+
+---
+
+## 10. Phase 4.5 Full-Stack Chat Integration, API Examples & Debugging Guide
+
+### Complete End-to-End Application Architecture
+
+```text
+  Next.js UI (`ChatInterface.tsx`)
+  • Local React state only (no localStorage / DB)
+  • `CalculationCard.tsx` (exact Decimal strings)
+  • `KnowledgeSources.tsx` (backend-only https:// links + governance banners)
+  • `SafeFormattedText.tsx` (XSS-safe **bold** & recognized [S#] chips; zero dangerouslySetInnerHTML)
+  • New Chat + AbortController stale-response protection
+                             │
+              GET /health    │    POST /chat { message, history } (extra="forbid")
+                             ▼
+  FastAPI Thin Routes (`backend/app/api/routes.py` + `schemas/chat.py`)
+                             │
+                             ▼
+  ChatService (`backend/app/services/chat_service.py`)
+  • Single app-scoped `BaseLLMProvider` (zero duplicate AsyncGroq clients)
+  • Feature Flags:
+      ENABLE_INTELLIGENT_ROUTING=false (default -> exact Phase 3.4B behaviour)
+      ENABLE_INTELLIGENT_ROUTING=true  -> delegates to FinancialQueryService
+                             │
+                             ▼
+  FinancialQueryService (`financial_query_service.py`)
+  ┌──────────────────────────┴───────────────────────────┐
+  ▼                                                      ▼
+  FinancialQueryRouter.route() [0 LLM calls]             Capability & Governance Guards
+  • Precedence: injection -> live data ->                • Respects ENABLE_FINANCIAL_TOOLS &
+    unsupported country (regulatory context) ->            ENABLE_KNOWLEDGE_RETRIEVAL (never bypasses)
+    exact personal tax -> missing tax/calc slots ->      • Enforces server-side KNOWLEDGE_RETRIEVAL_POLICY
+    combined -> calc -> knowledge -> direct                (`strict` default; `development_preview`
+                                                           automatically blocked in APP_ENV=production)
+                                                         • Fails closed on tampered manifest/checksums
+  ┌────────────┬────────────────┬──────────────────┬─────────────────────┐
+  ▼            ▼                ▼                  ▼                     ▼
+  CLARIFY /    DIRECT_LLM       FINANCIAL_TOOLS    KNOWLEDGE_RETRIEVAL   COMBINED
+  UNSUPPORTED  (<= 1 call)      (<= 2 calls)       (<= 1 call)           (shared <= 2 calls)
+  [0 calls]    BaseLLMProvider  FinancialTool-     GroundedAnswerService 1-call Calc (det. summary)
+                                Orchestrator       + LocalKnowledge-     + <= 1-call Grounded RAG
+                                (5 Decimal tools)  Retriever (BM25)      (strictly separate UI)
+```
+
+### Exact Server Configuration Switches (`backend/.env` or PowerShell Env)
+
+| Variable | Default | Purpose & Governance Rule |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `mock` (`groq` in `.env.example`) | Active swappable provider (`groq` or `mock`; never silently falls back). |
+| `ENABLE_FINANCIAL_TOOLS` | `true` | Enables deterministic Python calculators inside `/chat`. |
+| `ENABLE_INTELLIGENT_ROUTING` | `false` | Opt-in switch activating `FinancialQueryRouter` + `FinancialQueryService` inside `/chat`. |
+| `ENABLE_KNOWLEDGE_RETRIEVAL` | `false` | Opt-in switch enabling local BM25 RAG; when `false`, knowledge queries abstain rather than bypassing to unrestricted regulatory prose. |
+| `KNOWLEDGE_RETRIEVAL_POLICY` | `strict` | Server-side only (`strict` = human-approved docs only; `development_preview` = local non-prod preview with mandatory warnings; **automatically forced back to `strict` when `APP_ENV=production`**). |
+| `LLM_MAX_SESSION_LIVE_REQUESTS` | `0` (`unlimited`) | Optional hard per-process ceiling on live Groq calls (e.g., `8` during controlled live E2E). |
+
+### Phase 4.5 File Responsibilities
+
+| File | Layer | Responsibility |
+| --- | --- | --- |
+| `backend/app/core/config.py` | Backend Config | Parses Phase 4.5 flags, enforces production block on `development_preview`, and exposes `llm_max_session_live_requests`. |
+| `backend/app/llm/groq_provider.py` | Backend LLM | Enforces programmatic `max_session_requests` ceiling before upstream Groq network calls (incrementing before `await`). |
+| `backend/app/knowledge/retrieval.py` | Knowledge Core | Hardens unsupported-country detection so bare country names require regulatory/statutory context. |
+| `backend/app/services/query_router.py` | Routing | Hardens exact-tax precedence, tightens calculator regexes, adds topic-scoped calc context, multi-turn tax clarification, and knowledge follow-up fresh retrieval. |
+| `backend/app/services/financial_query_service.py` | Coordinator | Enforces disabled-capability guards, catalog fail-closed responses, and bidirectional partial-success preservation under the shared `<= 2` inference cap. |
+| `backend/app/schemas/chat.py` | API Contract | Adds `ChatKnowledgeCitation`, Phase 4.5 `HealthResponse`/`ChatResponse` fields, and `extra="forbid"` on `ChatRequest`. |
+| `backend/app/services/chat_service.py` | Chat Service | Wires lazy `FinancialQueryService` sharing one `BaseLLMProvider`, catches tampered catalog errors cleanly, and maps `RoutedQueryResult` -> `ChatResponse`. |
+| `shared/contracts/openapi.json` | Shared Contract | Exported OpenAPI 3.1 contract synchronized with FastAPI & TypeScript types. |
+| `frontend/src/types/chat.ts` | Frontend Types | Mirrors every Phase 4.5 `HealthResponse` and `ChatResponse` field verbatim. |
+| `frontend/src/lib/citations.ts` | Frontend Security | Strict `https:`-only URL validator (`getSafeCanonicalUrl`), XSS-safe `[S#]` + `**bold**` tokenizer, jurisdiction/review formatters, and cited vs. retrieved partitioning. |
+| `frontend/src/components/SafeFormattedText.tsx` | Frontend UI | Highlights ONLY backend-recognized `[S#]` IDs alongside `**bold**` using pure React nodes (zero `dangerouslySetInnerHTML`). |
+| `frontend/src/components/KnowledgeSources.tsx` | Frontend UI | Reusable citation cards showing `[S#]`, title, version, publisher, section/lines, jurisdiction, tax/FY year, dates, official `https://` link, and preview/historical banners. |
+| `frontend/src/components/ChatInterface.tsx` | Frontend UI | Displays route/governance badges, distinct clarification/unsupported/limitation/fallback banners, separated `COMBINED` calculation + knowledge views, and header mode badge. |
+
+### Chat API Request & Response Examples
+
+#### Example 1 — `POST /chat` Request (Multi-Turn Tax Clarification)
+
+```json
+{
+  "message": "United States, Tax Year 2025",
+  "history": [
+    {
+      "role": "user",
+      "content": "What are the capital gains tax rate thresholds for married filing jointly?"
+    },
+    {
+      "role": "assistant",
+      "content": "Clarification Needed:\nTax rules vary by sovereign jurisdiction and tax/assessment year..."
+    }
+  ]
+}
+```
+
+#### Example 2 — `POST /chat` Response (Strict Abstention on Unreviewed Real Corpus — `0` LLM Calls)
+
+```json
+{
+  "reply": "Insufficient Grounded Evidence:\nNo human-approved documents matched the active filters under STRICT policy (pending_human_review documents are excluded by default).\nNo AI generation was performed so unverified claims are not presented as grounded.",
+  "is_mock": false,
+  "intelligent_routing_enabled": true,
+  "knowledge_retrieval_enabled": true,
+  "query_route": "knowledge_retrieval",
+  "routing_reason_code": "financial_knowledge_concept_lookup",
+  "retrieval_policy": "strict",
+  "retrieval_status": "insufficient_evidence",
+  "generation_status": "insufficient_evidence",
+  "explanation_status": "insufficient_evidence",
+  "explanation_source": "deterministic_router",
+  "knowledge_citations": [],
+  "retrieved_evidence_sources": [],
+  "citations_verify_factual_accuracy": false,
+  "approved_for_production_use": false,
+  "inference_request_count": 0,
+  "usage": { "input_tokens": 0, "completion_tokens": 0, "total_tokens": 0 }
+}
+```
+
+#### Example 3 — `POST /chat` Response (Combined Compound Interest + Strict Knowledge Abstention — `1` LLM Call)
+
+```json
+{
+  "query_route": "combined",
+  "routing_reason_code": "combined_calculation_and_knowledge",
+  "orchestration_status": "combined_partial_fallback",
+  "explanation_status": "deterministic_fallback",
+  "calculations": [
+    {
+      "tool_call_id": "fc_...",
+      "tool_name": "calculate_compound_interest",
+      "status": "success",
+      "source": "deterministic_calculator",
+      "result": { "future_value": "1157.63", "total_interest": "157.63" }
+    }
+  ],
+  "retrieval_status": "insufficient_evidence",
+  "knowledge_citations": [],
+  "inference_request_count": 1
+}
+```
+
+### Routing, Retrieval & Generation Status Reference
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `query_route` | `direct_llm`, `financial_tools`, `knowledge_retrieval`, `combined`, `clarification_required`, `unsupported_request` | Deterministic route chosen before any inference call. |
+| `retrieval_status` | `evidence_found`, `insufficient_evidence`, `clarification_required`, `retrieval_error` | Outcome of metadata-first local BM25 filtering & ranking. |
+| `generation_status` | `grounded_answer_generated`, `evidence_only_fallback`, `insufficient_evidence`, `clarification_required`, `retrieval_error` | Outcome of bounded 1-call grounded synthesis & citation check. |
+| `explanation_status` | `ai_generated`, `ai_truncated`, `deterministic_fallback`, `clarification_required`, `unsupported_request`, `insufficient_evidence`, `evidence_only_fallback`, `mock`, `failed` | UI rendering state determining which banner/badge appears. |
+| `citation_validation_status` | `valid`, `missing_citations`, `invalid_or_fabricated_citations`, `not_applicable` | Syntax/ID verification status (`citations_verify_factual_accuracy` is always `false`). |
+
+### Browser Debugging Instructions & End-to-End Breakpoints
+
+1. **Inspect Live API Contract in Browser DevTools:**
+   - Open Chrome/Edge DevTools (`F12`) -> **Network** tab -> filter by `Fetch/XHR`.
+   - Reload `http://localhost:3000` and inspect `GET /health` to verify `intelligent_routing_enabled`, `knowledge_retrieval_enabled`, and `knowledge_retrieval_policy`.
+   - Submit a prompt and inspect the `POST /chat` **Request Payload** (`message` + bounded `history`, never extra governance fields) and **Response JSON** (`query_route`, `calculations`, `knowledge_citations`, `retrieved_evidence_sources`, `inference_request_count`, `usage`).
+   - Confirm every rendered `Official Source` anchor `href` in **Elements** matches `knowledge_citations[i].canonical_source_url` (`https://` only, `rel="noopener noreferrer"`).
+2. **End-to-End Backend Breakpoint Trail (VS Code Python Debugger):**
+   - **Step 1 (Entry & Context Windowing):** `backend/app/services/chat_service.py` -> `ChatService.generate_chat_response()` right after `prepared_history = self.prepare_context_history(...)`.
+   - **Step 2 (Deterministic Routing):** `backend/app/services/query_router.py` -> `FinancialQueryRouter.route()` right before returning `RouteDecision` (check `route`, `reason_code`, `jurisdiction_filter`, `requested_tax_or_financial_year`, `subtasks`).
+   - **Step 3 (Coordinator & Shared Budget):** `backend/app/services/financial_query_service.py` -> `FinancialQueryService.handle_query()` right after `decision = self._router.route(...)` and inside the `COMBINED` branch (`remaining_inference_budget`).
+   - **Step 4 (Metadata-First Retrieval):** `backend/app/knowledge/retrieval.py` -> `LocalKnowledgeRetriever._is_chunk_eligible()` and after `score_eligible_chunks()`.
+   - **Step 5 (Evidence Framing & Single-Call Grounding):** `backend/app/knowledge/context_builder.py` -> `build_evidence_context()` and `backend/app/services/grounded_answer_service.py` -> before `await self._llm_provider.generate_response(...)`.
+   - **Step 6 (Citation Validation & Response Mapping):** `backend/app/knowledge/citations.py` -> `validate_answer_citations()` and `backend/app/services/chat_service.py` -> `_map_routed_result_to_chat_response()`.
+
+---
+
+## 11. Phase 4.6 End-to-End Evaluation, Grounding Audits & Phase 5 Verification Requirements
+
+### Evaluation Architecture & Preserved Benchmarks
+
+Phase 4.6 preserves all historical benchmarks untouched (`financial_questions.json`, `financial_tools_benchmark.json`, `financial_reliability_benchmark.json`, `knowledge_retrieval_benchmark.json`, `query_routing_benchmark.json`, and prior `results/` artifacts) and adds an integrated FastAPI `/chat` evaluation suite without modifying production prompts, routing rules, or calculators:
+
+| Artifact | Purpose |
+| --- | --- |
+| `backend/evaluations/e2e_evaluation_dataset.json` | 50 independently labelled integrated cases (`15` `regression_existing` / dev + `35` `held_out_new` / held-out; fictional user data only; exact `Decimal` reference outputs). |
+| `backend/evaluations/e2e_scoring.py` | Independent 14-dimension deterministic scorer (`PASS`, `PARTIAL`, `FAIL`, `NOT_APPLICABLE`, `NEEDS_HUMAN_REVIEW`), `ClaimAuditEntry` schema, and anti-gaming invariants (valid `[S#]` syntax never auto-passes `claim_level_factual_support`; exact numerical output never auto-passes `parameter_extraction`). |
+| `backend/evaluations/run_e2e_evaluation.py` | Evaluates the actual `ChatService` + FastAPI `/chat` pipeline in `--mode offline` (`0` live calls) or `--mode live-pilot` (hard programmatic `max_live_requests <= 16` via a shared `GroqLLMProvider`, separate rate-limit pacing vs. inference latency, `ObservingKnowledgeRetriever` verbatim passage capture, `tracemalloc` incremental RAM & disk measurement, timestamped JSON + Markdown outputs). |
+| `backend/scripts/run_mock_browser_eval_server.py` | Offline mocked FastAPI server enabling full desktop + `375x812` mobile browser UI verification (including mid-flight `AbortController` stale-response protection) with `0` live Groq calls. |
+| `docs/human_review_packet_neutral.md` | Prioritized human-review packet for the 4 `jurisdiction_neutral` SEC educational documents (`sec-budgeting-finances-v1`, `sec-compound-interest-v1`, `sec-high-interest-debt-v1`, `sec-asset-allocation-diversification-v1`). |
+
+### Prioritized Phase 5 Verification-Engine Requirements (Driven by Observed Phase 4.6 Failures — Not Yet Implemented)
+
+1. **[P0] Currency-Aware Calculation & Prose Consistency Checker:** Live pilot `E2E-H09` (Anchor Turn) revealed GPT-OSS 120B printing `₹ 14,444.88` in Round-2 prose for a user prompt denominated in `$` (`$2,000` + `$300/month`) even though the deterministic calculator returned exact currency-agnostic `14444.88`. Phase 5 must bind unambiguous user currency into deterministic tool metadata and reject/rewrite prose that contradicts calculator values or swaps currency symbols.
+2. **[P0] Claim-Level Factual Support & Cross-Source Citation Attribution Verifier:** Live pilot `E2E-H13` (US ETFs vs. Index Funds) revealed GPT-OSS 120B attributing `"fewer transaction costs"` and `"lower realized capital gains"` to `[S2]` (`sec-index-funds-v1`) when those facts existed ONLY in `[S1]` (`sec-etfs-v1`), while `E2E-H21` (Rule of 72) appended uncited parametric claims (`6%–12%` accuracy range; inaccuracy at extreme rates) not present in `[S1]`. Syntactic `[S#]` validation passed both turns. Phase 5 requires independent claim-to-passage entailment & source-attribution verification.
+3. **[P0] Financial Input Confirmation & Parameter Audit Gate:** Before/alongside calculator execution, verify extracted inputs match explicit user numbers, units (`lakh`/`crore`, years vs. months, beginning vs. end of month), and currency without silent coercion; flag any unstated defaults explicitly.
+4. **[P1] Runtime Fallback, Quota & Abstention Policy Engine:** Standardize deterministic fallback triggers across rate-limit headroom exhaustion (verified live on `E2E-H24`), upstream network/timeout failures (verified live on `E2E-H16`), citation/entailment failure, and strict-policy abstention without ever retrying automatically or fabricating prose.
+5. **[P1] Held-Out Routing Edge-Case Coverage & Safety Classifier Backup:** Phase 4.6 offline held-out evaluation exposed two keyword-routing gaps in the frozen Phase 4.5 baseline: `E2E-H12` (`"high-interest credit card debt"` fell through to `direct_llm` instead of `knowledge_retrieval`) and `E2E-H26` (`"current live USD to INR exchange rate"` fell through to `conflicting_currencies` instead of `unsupported_live_market_data`). Phase 5 should harden phrase coverage and add a lightweight post-route safety verification pass for prompt-injection and near-term speculation pressure.
+6. **[P1] Regulatory Freshness & Applicability Enforcement:** Maintain strict `as_of_date`, historical-year scoping, unknown-effective-date exclusions, and explicit `"not current regulation"` banners while adding automated staleness checks against `manifest.json` retrieval and review dates.
+7. **[P2] Unsupported Financial Claim & Unverified-Rate Blocker:** Detect and block ungrounded live interest-rate figures, return guarantees, and personalized buy/sell percentages across both `DIRECT_LLM` and `KNOWLEDGE_RETRIEVAL` outputs.
+
+---
+
+## 12. Planned Phase 6 Future Product Requirements (Recorded Only — Not Yet Implemented)
+
+The following longer-term Phase 6 product capabilities are explicitly preserved for future roadmap planning and remain **intentionally unimplemented** as of Phase 4.6:
+
+1. **Relational database foundation** — Structured persistence layer (**MySQL versus PostgreSQL remains an undecided architectural choice**).
+2. **User registration and login** — Account sign-up, credential security, and login lifecycle.
+3. **Customer financial onboarding** — Guided capture of jurisdiction, currency preference, financial goals, and baseline inputs.
+4. **Persistent user financial profiles** — Durable structured storage of user-confirmed profile parameters separate from transient turns.
+5. **Saved conversations** — Opt-in persistent conversation storage across sessions.
+6. **Consent-controlled personalization** — Explicit user-consent controls governing whether saved profile or history context personalizes future answers.
+7. **Financial dashboards and goals** — Dedicated visual dashboards, milestone tracking, and multi-goal progress views.
+8. **Customer privacy and authorization** — Encryption, PII minimization, strict row-level authorization/tenant isolation, audit logging, and deletion controls.
+9. **Subscription and billing management** — Plan tiers, billing lifecycle, entitlements, and payment integration.
