@@ -192,6 +192,28 @@
             "title": "Rounding Convention",
             "description": "Documented internal precision and monetary rounding convention."
           },
+          "currency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrencyContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Backend-resolved structured currency context for this calculation."
+          },
+          "input_validation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinancialInputValidationReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Deterministic cross-check of extracted inputs against explicit user text."
+          },
           "error": {
             "anyOf": [
               {
@@ -938,6 +960,109 @@
         "title": "ConversationHistoryMessage",
         "description": "Single validated prior conversation message supplied by the frontend.\n\nStrictly accepts only `user` and `assistant` roles \u2014 client-supplied `system`,\n`developer`, `tool`, and `function` roles are rejected with HTTP 422 so clients\ncan never spoof calculator outputs or override the backend financial system prompt."
       },
+      "CurrencyContext": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Resolved ISO 4217 currency code (e.g., 'USD', 'INR', 'CAD', 'JPY', 'KWD'), or null when unresolved."
+          },
+          "display_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Label",
+            "description": "Backend-owned display label (e.g., 'USD', 'INR', 'CAD', '$', '\u00a5') or null when currency-neutral."
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol",
+            "description": "Display symbol associated with the currency or ambiguous marker, or null when unspecified."
+          },
+          "minor_unit_decimals": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Minor Unit Decimals",
+            "description": "Minor-unit decimal precision applied to monetary inputs and outputs (0, 2, or 3).",
+            "default": 2
+          },
+          "resolution_status": {
+            "$ref": "#/components/schemas/CurrencyResolutionStatus",
+            "description": "Whether currency was explicitly resolved, unspecified, an ambiguous symbol, or conflicting.",
+            "default": "unspecified"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/CurrencyProvenance",
+            "description": "Where the currency context originated (current user turn, same-topic prior user turn, or none).",
+            "default": "none"
+          },
+          "detected_markers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Detected Markers",
+            "description": "Normalized currency codes or ambiguity sentinels observed during resolution."
+          },
+          "ambiguity_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ambiguity Note",
+            "description": "Explicit clarification note when an ambiguous symbol ('$', '\u00a5') or conflict was observed."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CurrencyContext",
+        "description": "Immutable structured currency metadata propagated end-to-end per calculation."
+      },
+      "CurrencyProvenance": {
+        "type": "string",
+        "enum": [
+          "current_user_message",
+          "inherited_same_topic_user_turn",
+          "none"
+        ],
+        "title": "CurrencyProvenance",
+        "description": "Exact origin of a calculation's currency metadata."
+      },
+      "CurrencyResolutionStatus": {
+        "type": "string",
+        "enum": [
+          "resolved",
+          "unspecified",
+          "ambiguous_symbol",
+          "conflicting"
+        ],
+        "title": "CurrencyResolutionStatus",
+        "description": "Explicit backend currency resolution outcome."
+      },
       "ErrorResponse": {
         "properties": {
           "error": {
@@ -958,6 +1083,119 @@
         ],
         "title": "ErrorResponse",
         "description": "Standardized error payload returned when validation or provider errors occur."
+      },
+      "FieldValidationRecord": {
+        "properties": {
+          "field_name": {
+            "type": "string",
+            "title": "Field Name"
+          },
+          "extracted_value": {
+            "type": "string",
+            "title": "Extracted Value"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InputVerificationStatus"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "field_name",
+          "extracted_value",
+          "status"
+        ],
+        "title": "FieldValidationRecord",
+        "description": "Structured provenance record for one validated calculator parameter."
+      },
+      "FinancialInputValidationReport": {
+        "properties": {
+          "is_valid_to_execute": {
+            "type": "boolean",
+            "title": "Is Valid To Execute",
+            "description": "False when a clear contradiction or ambiguous numeric alternative blocks execution."
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Machine-readable error code ('input_contradiction' or 'ambiguous_input_values') when blocked."
+          },
+          "summary_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Message",
+            "description": "Clean user-facing explanation when execution is blocked for clarification."
+          },
+          "verified_explicit_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Verified Explicit Fields"
+          },
+          "disclosed_default_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Disclosed Default Fields"
+          },
+          "unverified_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unverified Fields"
+          },
+          "conflicting_fields": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Conflicting Fields"
+          },
+          "field_records": {
+            "items": {
+              "$ref": "#/components/schemas/FieldValidationRecord"
+            },
+            "type": "array",
+            "title": "Field Records"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "is_valid_to_execute"
+        ],
+        "title": "FinancialInputValidationReport",
+        "description": "Aggregate deterministic validation outcome prior to calculator execution."
       },
       "HealthResponse": {
         "properties": {
@@ -1038,6 +1276,17 @@
         ],
         "title": "HealthResponse",
         "description": "Response payload returned by `GET /health` to confirm server readiness."
+      },
+      "InputVerificationStatus": {
+        "type": "string",
+        "enum": [
+          "verified_explicit",
+          "disclosed_default",
+          "unverified_or_ambiguous",
+          "conflicting"
+        ],
+        "title": "InputVerificationStatus",
+        "description": "Per-field deterministic comparison status between extracted args and user text."
       },
       "RateLimitSnapshot": {
         "properties": {

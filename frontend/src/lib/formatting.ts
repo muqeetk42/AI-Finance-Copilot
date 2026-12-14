@@ -11,10 +11,107 @@
  *   interpreting HTML or using `dangerouslySetInnerHTML`.
  */
 
+import type { CurrencyContextPayload } from "@/types/chat";
+
 /** Canonical token produced by the safe inline bold parser. */
 export interface SafeTextSegment {
   text: string;
   isBold: boolean;
+}
+
+/** Normalized display info derived strictly from backend-resolved CurrencyContext. */
+export interface ResolvedCalculationCurrencyDisplay {
+  /** Prefix passed to `formatMonetaryAmount` (e.g. `"USD"`, `"INR"`, `"CAD"`, `"JPY"`, `"KWD"`, `"$"`, `"¥"`, or `null`). */
+  displayPrefix: string | null;
+  /** Human-readable header label shown on CalculationCard. */
+  headerLabel: string;
+  /** Minor-unit decimal precision (`0`, `2`, or `3`). */
+  minorUnitDecimals: number;
+  /** Optional ambiguity note when symbol is shared (`$` or `¥`). */
+  ambiguityNote: string | null;
+}
+
+/**
+ * Expand simple integer/decimal scientific notation strings (e.g. `"1E+3"` -> `"1000"`)
+ * using pure string arithmetic without ever converting through JavaScript `Number`.
+ */
+export function normalizeFixedPointString(raw: string): string {
+  const trimmed = raw.trim();
+  const sciMatch = /^([+-]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(trimmed);
+  if (!sciMatch) {
+    return trimmed;
+  }
+  const sign = sciMatch[1] === "-" ? "-" : "";
+  const intPart = sciMatch[2];
+  const fracPart = sciMatch[3] || "";
+  const exp = Number.parseInt(sciMatch[4], 10);
+  if (!Number.isFinite(exp) || Math.abs(exp) > 40) {
+    return trimmed;
+  }
+  const digits = intPart + fracPart;
+  const decimalPos = intPart.length + exp;
+  if (decimalPos >= digits.length) {
+    return `${sign}${digits}${"0".repeat(decimalPos - digits.length)}`;
+  }
+  if (decimalPos <= 0) {
+    return `${sign}0.${"0".repeat(-decimalPos)}${digits}`;
+  }
+  return `${sign}${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
+}
+
+/**
+ * Translate backend-owned `CurrencyContextPayload` into card display metadata
+ * without ever guessing currency from conversation prose.
+ */
+export function resolveBackendCalculationCurrency(
+  currencyContext: CurrencyContextPayload | null | undefined
+): ResolvedCalculationCurrencyDisplay {
+  if (!currencyContext || currencyContext.resolution_status === "unspecified") {
+    return {
+      displayPrefix: null,
+      headerLabel: "Currency-neutral values",
+      minorUnitDecimals: currencyContext?.minor_unit_decimals ?? 2,
+      ambiguityNote: null,
+    };
+  }
+
+  if (
+    currencyContext.resolution_status === "resolved" &&
+    currencyContext.code
+  ) {
+    const decimals = currencyContext.minor_unit_decimals;
+    const precisionSuffix =
+      decimals === 0
+        ? " (0 decimals)"
+        : decimals === 3
+          ? " (3 decimals)"
+          : "";
+    return {
+      displayPrefix: currencyContext.code,
+      headerLabel: `Currency: ${currencyContext.code}${precisionSuffix}`,
+      minorUnitDecimals: decimals,
+      ambiguityNote: null,
+    };
+  }
+
+  if (
+    currencyContext.resolution_status === "ambiguous_symbol" &&
+    currencyContext.display_label
+  ) {
+    return {
+      displayPrefix: currencyContext.display_label,
+      headerLabel: `Currency: ${currencyContext.display_label} (ambiguous symbol)`,
+      minorUnitDecimals: currencyContext.minor_unit_decimals,
+      ambiguityNote: currencyContext.ambiguity_note ?? null,
+    };
+  }
+
+  return {
+    displayPrefix: null,
+    headerLabel: "Currency-neutral values",
+    minorUnitDecimals: currencyContext.minor_unit_decimals ?? 2,
+    ambiguityNote: currencyContext.ambiguity_note ?? null,
+  };
 }
 
 /**
@@ -34,7 +131,7 @@ export function formatExactDecimal(
     return "Not provided";
   }
 
-  const trimmed = String(rawValue).trim();
+  const trimmed = normalizeFixedPointString(String(rawValue));
   if (!trimmed) {
     return "Not provided";
   }
@@ -69,7 +166,7 @@ export function formatExactPercent(
 }
 
 /** Single-character prefix currency symbols formatted directly against the number. */
-const PREFIX_CURRENCY_SYMBOLS = new Set<string>(["$", "€", "£", "₹", "¥"]);
+const PREFIX_CURRENCY_SYMBOLS = new Set<string>(["$", "€", "£", "₹", "¥", "₩"]);
 
 /**
  * Extract all distinct explicit currency indicators mentioned in a user text string.

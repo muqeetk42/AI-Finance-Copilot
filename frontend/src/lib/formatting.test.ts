@@ -10,7 +10,9 @@ import {
   formatExactDecimal,
   formatExactPercent,
   formatMonetaryAmount,
+  normalizeFixedPointString,
   parseSafeInlineBoldSegments,
+  resolveBackendCalculationCurrency,
   resolveUnambiguousCurrency,
 } from "./formatting.ts";
 
@@ -112,4 +114,130 @@ test("parseSafeInlineBoldSegments resolves balanced bold safely without interpre
     { text: "<script>alert('xss')</script>", isBold: true },
     { text: " and <img src=x onerror=alert(1)>", isBold: false },
   ]);
+});
+
+test("resolveBackendCalculationCurrency renders INR, USD, CAD, 0dp JPY/KRW, 3dp KWD/BHD, ambiguous and neutral cleanly", () => {
+  // 2-decimal ISO currencies
+  const usd = resolveBackendCalculationCurrency({
+    code: "USD",
+    display_label: "USD",
+    symbol: "US$",
+    minor_unit_decimals: 2,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(usd.displayPrefix, "USD");
+  assert.equal(usd.headerLabel, "Currency: USD");
+  assert.equal(formatMonetaryAmount("14444.88", usd.displayPrefix), "USD 14,444.88");
+
+  const inr = resolveBackendCalculationCurrency({
+    code: "INR",
+    display_label: "INR",
+    symbol: "₹",
+    minor_unit_decimals: 2,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(formatMonetaryAmount("12561.57", inr.displayPrefix), "INR 12,561.57");
+
+  const cad = resolveBackendCalculationCurrency({
+    code: "CAD",
+    display_label: "CAD",
+    symbol: "CA$",
+    minor_unit_decimals: 2,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(formatMonetaryAmount("10000.00", cad.displayPrefix), "CAD 10,000.00");
+
+  // 0-decimal currencies (JPY, KRW)
+  const jpy = resolveBackendCalculationCurrency({
+    code: "JPY",
+    display_label: "JPY",
+    symbol: "JP¥",
+    minor_unit_decimals: 0,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(jpy.headerLabel, "Currency: JPY (0 decimals)");
+  assert.equal(formatMonetaryAmount("100000", jpy.displayPrefix), "JPY 100,000");
+
+  const krw = resolveBackendCalculationCurrency({
+    code: "KRW",
+    display_label: "KRW",
+    symbol: "₩",
+    minor_unit_decimals: 0,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(krw.headerLabel, "Currency: KRW (0 decimals)");
+  assert.equal(formatMonetaryAmount("500000", krw.displayPrefix), "KRW 500,000");
+
+  // 3-decimal currencies (KWD, BHD)
+  const kwd = resolveBackendCalculationCurrency({
+    code: "KWD",
+    display_label: "KWD",
+    symbol: "KD",
+    minor_unit_decimals: 3,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(kwd.headerLabel, "Currency: KWD (3 decimals)");
+  assert.equal(formatMonetaryAmount("10.631", kwd.displayPrefix), "KWD 10.631");
+
+  const bhd = resolveBackendCalculationCurrency({
+    code: "BHD",
+    display_label: "BHD",
+    symbol: "BD",
+    minor_unit_decimals: 3,
+    resolution_status: "resolved",
+    provenance: "current_user_message",
+  });
+  assert.equal(bhd.headerLabel, "Currency: BHD (3 decimals)");
+  assert.equal(formatMonetaryAmount("2500.500", bhd.displayPrefix), "BHD 2,500.500");
+
+  // Ambiguous `$` and `¥` preserve symbol without claiming USD/JPY
+  const ambDollar = resolveBackendCalculationCurrency({
+    code: null,
+    display_label: "$",
+    symbol: "$",
+    minor_unit_decimals: 2,
+    resolution_status: "ambiguous_symbol",
+    provenance: "current_user_message",
+    ambiguity_note: "Dollar symbol is shared.",
+  });
+  assert.equal(ambDollar.displayPrefix, "$");
+  assert.equal(ambDollar.headerLabel, "Currency: $ (ambiguous symbol)");
+  assert.equal(formatMonetaryAmount("14444.88", ambDollar.displayPrefix), "$14,444.88");
+
+  const ambYen = resolveBackendCalculationCurrency({
+    code: null,
+    display_label: "¥",
+    symbol: "¥",
+    minor_unit_decimals: 2,
+    resolution_status: "ambiguous_symbol",
+    provenance: "current_user_message",
+    ambiguity_note: "Yen/Yuan symbol is shared.",
+  });
+  assert.equal(formatMonetaryAmount("500000.00", ambYen.displayPrefix), "¥500,000.00");
+
+  // Unspecified currency remains currency-neutral
+  const neutral = resolveBackendCalculationCurrency({
+    code: null,
+    display_label: null,
+    symbol: null,
+    minor_unit_decimals: 2,
+    resolution_status: "unspecified",
+    provenance: "none",
+  });
+  assert.equal(neutral.displayPrefix, null);
+  assert.equal(neutral.headerLabel, "Currency-neutral values");
+  assert.equal(formatMonetaryAmount("1000000000000.05", neutral.displayPrefix), "1,000,000,000,000.05");
+});
+
+test("normalizeFixedPointString expands scientific notation safely without float conversion", () => {
+  assert.equal(normalizeFixedPointString("1E+3"), "1000");
+  assert.equal(formatExactDecimal("1E+3"), "1,000");
+  assert.equal(normalizeFixedPointString("1.25e+6"), "1250000");
+  assert.equal(formatExactDecimal("1.25e+6"), "1,250,000");
 });

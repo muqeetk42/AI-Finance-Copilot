@@ -45,6 +45,53 @@ export interface ToolErrorDetailPayload {
   field_errors?: Array<Record<string, string>>;
 }
 
+/** Backend-resolved structured currency context propagated per calculation (Phase 5.1B). */
+export type CurrencyResolutionStatus =
+  | "resolved"
+  | "unspecified"
+  | "ambiguous_symbol"
+  | "conflicting";
+
+export type CurrencyProvenance =
+  | "current_user_message"
+  | "inherited_same_topic_user_turn"
+  | "none";
+
+export interface CurrencyContextPayload {
+  code?: string | null;
+  display_label?: string | null;
+  symbol?: string | null;
+  minor_unit_decimals: number;
+  resolution_status: CurrencyResolutionStatus;
+  provenance: CurrencyProvenance;
+  detected_markers?: string[];
+  ambiguity_note?: string | null;
+}
+
+/** Per-field deterministic cross-check record between extracted arguments and user text (Phase 5.1C). */
+export interface FieldValidationRecordPayload {
+  field_name: string;
+  extracted_value: string;
+  status:
+    | "verified_explicit"
+    | "disclosed_default"
+    | "unverified_or_ambiguous"
+    | "conflicting";
+  detail?: string | null;
+}
+
+/** Aggregate deterministic input validation summary attached per calculation (Phase 5.1C). */
+export interface FinancialInputValidationReportPayload {
+  is_valid_to_execute: boolean;
+  error_code?: string | null;
+  summary_message?: string | null;
+  verified_explicit_fields?: string[];
+  disclosed_default_fields?: string[];
+  unverified_fields?: string[];
+  conflicting_fields?: Array<Record<string, string>>;
+  field_records?: FieldValidationRecordPayload[];
+}
+
 /** Structured deterministic financial calculator result (exact Decimal strings). */
 export interface ChatCalculationItemPayload {
   tool_call_id: string;
@@ -55,6 +102,8 @@ export interface ChatCalculationItemPayload {
   result?: Record<string, unknown> | null;
   assumptions: string[];
   rounding_convention?: string | null;
+  currency?: CurrencyContextPayload | null;
+  input_validation?: FinancialInputValidationReportPayload | null;
   error?: ToolErrorDetailPayload | null;
 }
 

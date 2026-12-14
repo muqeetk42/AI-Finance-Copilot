@@ -30,7 +30,6 @@ import {
   parsePositiveIntConfig,
   shouldCommitAsyncResponse,
 } from "@/lib/conversation";
-import { resolveUnambiguousCurrency } from "@/lib/formatting";
 import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
 import styles from "./ChatInterface.module.css";
 
@@ -186,15 +185,6 @@ export default function ChatInterface(): React.JSX.Element {
       MAX_CONTEXT_CHARS
     );
 
-    // Resolve unambiguous currency from the user's messages (never assuming USD/INR).
-    const priorUserTexts = conversationMessages
-      .filter((msg) => msg.senderRole === "user")
-      .map((msg) => msg.content);
-    const resolvedDisplayCurrency = resolveUnambiguousCurrency(
-      trimmedInput,
-      priorUserTexts
-    );
-
     setRequestErrorMessage(null);
     const requestSessionId = conversationSessionIdRef.current;
     const requestAbortController = new AbortController();
@@ -247,7 +237,7 @@ export default function ChatInterface(): React.JSX.Element {
         deterministicSummary: backendResponse.deterministic_summary,
         calculations: backendResponse.calculations ?? [],
         failedToolCalls: backendResponse.failed_tool_calls ?? [],
-        displayCurrency: resolvedDisplayCurrency,
+        displayCurrency: null,
         inferenceRequestCount: backendResponse.inference_request_count,
         queryRoute: backendResponse.query_route ?? null,
         routingReasonCode: backendResponse.routing_reason_code ?? null,
@@ -535,7 +525,6 @@ export default function ChatInterface(): React.JSX.Element {
                         <CalculationCard
                           key={calcItem.tool_call_id}
                           calculation={calcItem}
-                          currency={messageItem.displayCurrency ?? null}
                         />
                       ))}
                     </div>

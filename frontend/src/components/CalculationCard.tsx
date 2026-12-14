@@ -15,6 +15,7 @@ import {
   formatExactDecimal,
   formatExactPercent,
   formatMonetaryAmount,
+  resolveBackendCalculationCurrency,
 } from "@/lib/formatting";
 import type { ChatCalculationItemPayload } from "@/types/chat";
 import styles from "./CalculationCard.module.css";
@@ -37,7 +38,8 @@ interface CardPresentation {
 
 interface CalculationCardProps {
   calculation: ChatCalculationItemPayload;
-  currency: string | null;
+  /** Optional legacy fallback currency used only if backend `calculation.currency` is absent. */
+  currency?: string | null;
 }
 
 /** Read a string/number/boolean field cleanly from an untyped JSON dictionary. */
@@ -337,6 +339,9 @@ function buildCardPresentation(
 
     case "calculate_savings_goal": {
       const isAchieved = readBoolean(result, "is_already_achieved");
+      const minorDecimals = calculation.currency?.minor_unit_decimals ?? 2;
+      const minorUnitText =
+        minorDecimals === 0 ? "1" : minorDecimals === 3 ? "0.001" : "0.01";
       return {
         title: "Savings Goal",
         primaryLabel: "Actionable Monthly Contribution",
@@ -346,7 +351,7 @@ function buildCardPresentation(
         ),
         primaryNote: isAchieved
           ? "Goal already achieved without new monthly deposits"
-          : "Rounded upward to 0.01 when needed so the goal does not fall short",
+          : `Rounded upward to ${minorUnitText} when needed so the goal does not fall short`,
         secondaryMetrics: [
           {
             label: "Theoretical Monthly Deposit",
@@ -446,9 +451,23 @@ function buildCardPresentation(
 
 export default function CalculationCard({
   calculation,
-  currency,
+  currency = null,
 }: CalculationCardProps): React.JSX.Element {
-  const presentation = buildCardPresentation(calculation, currency);
+  // Prefer backend-owned structured CurrencyContext; never guess currency conversation-wide.
+  const resolvedCurrency = calculation.currency
+    ? resolveBackendCalculationCurrency(calculation.currency)
+    : {
+        displayPrefix: currency,
+        headerLabel: currency
+          ? `Currency: ${currency}`
+          : "Currency-neutral values",
+        minorUnitDecimals: 2,
+        ambiguityNote: null,
+      };
+  const presentation = buildCardPresentation(
+    calculation,
+    resolvedCurrency.displayPrefix
+  );
 
   return (
     <section
@@ -463,7 +482,7 @@ export default function CalculationCard({
           <span className={styles.sourceBadge}>Deterministic Calculator</span>
         </div>
         <span className={styles.currencyMeta}>
-          {currency ? `Currency: ${currency}` : "Currency-neutral values"}
+          {resolvedCurrency.headerLabel}
         </span>
       </div>
 
