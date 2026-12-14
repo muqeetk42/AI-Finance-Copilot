@@ -18,6 +18,23 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-14 — Phase 5.1: Currency Integrity, Financial Input Validation & Decimal Safety (`FC-001`, `FC-002`, `FC-015`) Completed
+
+- **Area:** Finance Math | Backend | Frontend | Currency Integrity | Validation | Safety
+- **Decision / Change:**
+  - **Milestone 5.1A — Decimal Safety (`FC-002`, Resolved) & Monetary Precision/Serialization (`FC-015`, Resolved):** Upgraded internal calculator precision to `64` digits (`INTERNAL_DECIMAL_PRECISION = 64`), enforced explicit output bounds (`MAX_OUTPUT_MONETARY_AMOUNT = 10^24`, `MAX_ESTIMATED_MONTHS_OUTPUT = 120,000` months) with controlled `FinancialNumericalBoundsError` / `FinancialPrecisionError` exceptions mapped cleanly in `ToolDispatcher` (`numerical_bounds_exceeded` / `unsupported_monetary_precision`), separated precision/exponent rules for money (`<= 3dp`), rates (`<= 8dp`), and durations (`<= 6dp`), rejected sub-minor-unit monetary paradoxes (`100.004`, `1000.004`, `100.5` for 0dp JPY) without silently altering user numbers, and normalized scientific notation (`1E+3` -> `1000`) to fixed-point strings across backend and frontend.
+  - **Milestone 5.1B — Structured Currency Model, Scoped Inheritance, Propagation & Safeguard (`FC-001`, Partially Resolved):** Created `backend/app/finance/currency.py` supporting `11` ISO currencies (`INR`, `USD`, `CAD`, `AUD`, `EUR`, `GBP`, `JPY`, `CNY`, `KRW`, `KWD`, `BHD`) with exact `0`/`2`/`3` minor units (zero external APIs or FX conversions). Implemented compound-aware resolution (`CAD $10,000` -> `CAD`, `US$15,000` -> `USD`), strict ambiguity preservation (`$`/`dollars` and `¥` never silently assume `USD`/`JPY`), scoped same-topic user-only currency inheritance (`extract_same_topic_calc_user_turns` blocks unrelated rent and untrusted assistant turns), end-to-end `CurrencyContext` propagation through `ToolDispatcher`, Round-2 payloads, `ChatResponse.calculations[i].currency`, `shared/contracts/openapi.json` (`51,700` bytes), `frontend/src/types/chat.ts`, and `CalculationCard.tsx` (removing conversation-wide frontend currency guessing in `ChatInterface.tsx`), plus a narrow Round-2 numeric currency-drift safeguard (`currency_mismatch_fallback` with `0` extra LLM calls).
+  - **Milestone 5.1C — Deterministic Financial Input Validation Boundary (`backend/app/finance/input_validation.py`):** Added pre-execution cross-checks comparing LLM-extracted arguments against explicit user magnitudes (`lakh`/`crore`, Indian/Western commas), annual percentage rates, months vs. years (including English word numbers like `"five years"`), explicit role anchors (`initial_investment` vs `monthly_contribution`, `existing_savings` vs `target_amount`, `essential_monthly_expenses`), explicit contribution timing, follow-up override precedence, and ambiguous numerical alternatives (`input_contradiction` / `ambiguous_input_values`).
+  - **Roadmap Revision:** Updated `README.md` and `docs/knowledge_base.md` to reflect the free-to-use V1.0 roadmap (Phase 5 reliability/verification -> Phase 6 DB/login/profiles/conversations -> Phase 7 final testing & free public release), removing subscriptions, billing, and monetization from active development indefinitely.
+- **Rationale:**
+  - Eliminates all 4 reproduced `decimal.InvalidOperation` crashes, sub-minor-unit display paradoxes, scientific-notation leakage, `$` -> `₹` currency drift, cross-topic currency contamination, and unguarded LLM parameter inversions before building Phase 5.2's broader prose/grounding verification engine.
+- **Safety / Reliability Impact:**
+  - Zero live Groq API calls spent (`0` live requests). Full offline verification passed: **`219/219` backend `pytest` tests** (`3` new in `test_finance.py`, `23` new in `test_currency_and_validation.py`), **`16/16` frontend tests**, `tsc --noEmit` (`0` errors), `next build` (`11.9 kB` `/`), `OPENAPI_EXACT_MATCH: True`, `20/20` valid unreviewed knowledge documents, `30/30` routing benchmark, `21/21` retrieval benchmark (`Hit@3=100%`), and 50-case offline integrated evaluation (`e2e_eval_offline_20261214_070411Z.{json,md}`, zero score regressions vs. Phase 5.0 across all 14 dimensions).
+- **Next Steps:**
+  - Stop cleanly after Phase 5.1 without committing automatically. Next authorized stage is Phase 5.2 (broader calculator-prose numerical consistency and claim-level factual grounding verification, `FC-004`).
+
+---
+
 ## 2026-12-14 — Phase 5.0: Evaluation Harness Reliability & Measurement Integrity (`FC-005` & `FC-006`) Completed
 
 - **Area:** Evaluation | Backend | Testing | Measurement Integrity | Governance

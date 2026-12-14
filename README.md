@@ -14,22 +14,16 @@ An experimental AI-powered financial education assistant built with a modular, r
 
 ---
 
-## Current Status: Phase 4.6 — End-to-End Financial Intelligence, Routing & RAG Evaluation
+## Current Status: Phase 5.1 — Currency Integrity, Financial Input Validation & Decimal Safety
 
-- **Phase 4.6 50-Case Integrated Evaluation Suite & 14-Dimension Scorer (`backend/evaluations/e2e_evaluation_dataset.json`, `e2e_scoring.py`, `run_e2e_evaluation.py`)** — Evaluates the frozen Phase 4.5 FastAPI `/chat` + `ChatService` pipeline without tuning production prompts or routing rules. Separates `15` existing regression cases from `35` newly authored held-out cases, scores all `14` quality dimensions independently (`PASS` / `PARTIAL` / `FAIL` / `NOT_APPLICABLE` / `NEEDS_HUMAN_REVIEW`, never one inflated overall `%`), enforces anti-gaming invariants (valid `[S#]` syntax never auto-passes `claim_level_factual_support`; exact numerical output never auto-passes `parameter_extraction`), caps live runs programmatically (`<= 16` attempted Groq calls, zero auto-retries), tracks pacing separately from inference latency, and saves timestamped JSON + Markdown artifacts in `backend/evaluations/results/`.
-- **Human-Review Packet & Prioritized Phase 5 Verification Requirements (`docs/human_review_packet_neutral.md`, `docs/knowledge_base.md`)** — Prepares a detailed human-review packet for the four `jurisdiction_neutral` SEC documents (`sec-budgeting-finances-v1`, `sec-compound-interest-v1`, `sec-high-interest-debt-v1`, `sec-asset-allocation-diversification-v1`) flagging real content/jurisdiction subtleties while keeping all `20` real documents in `pending_human_review`. Prioritizes Phase 5 verification requirements directly from observed Phase 4.6 empirical findings (currency drift in Round-2 prose, cross-source citation misattribution, uncited parametric additions, and held-out routing keyword gaps).
-- **Integrated Routing, Deterministic Calculators & Local BM25 RAG (`backend/` + `frontend/`)** — Connects `FinancialQueryRouter`, `FinancialQueryService`, `FinancialToolOrchestrator` (five 50-digit `Decimal` calculators), and `GroundedAnswerService` (`20` authoritative docs, `61` searchable chunks, `109.85 KB` disk, `1.542 MB` incremental RAM) into `ChatService` behind explicit opt-in defaults (`ENABLE_INTELLIGENT_ROUTING=false`, `ENABLE_KNOWLEDGE_RETRIEVAL=false`, `KNOWLEDGE_RETRIEVAL_POLICY=strict`). Frontend renders separated `CalculationCard`s, backend-resolved `https:`-only `KnowledgeSources` cards, XSS-safe `[S#]` inline chips, governance warnings, and verified `375x812` mobile layout. Passes **185 offline backend tests**, **14 offline frontend tests**, `tsc --noEmit`, and `next build`.
-- **Known Frontend Security Blocker Preserved Honestly:** `npm audit` reports `2` vulnerabilities (`1` moderate, `1` high) in `postcss <=8.5.22` via `next@15.5.29` (fix requires breaking upgrade to `next@16.5.1`). Preserved as a pre-deployment blocker without performing an unrelated breaking upgrade during evaluation.
-- **Planned Phase 6 Future Product Requirements (Recorded Only — Intentionally Unimplemented):**
-  - Relational database foundation (**MySQL versus PostgreSQL remains undecided**).
-  - User registration and login.
-  - Customer financial onboarding.
-  - Persistent user financial profiles.
-  - Saved conversations.
-  - Consent-controlled personalization.
-  - Financial dashboards and goals.
-  - Customer privacy and authorization.
-  - Subscription and billing management.
+- **Phase 5.1 Decimal Safety, Currency Integrity & Input Validation (`FC-001`, `FC-002`, `FC-015`)** — Hardened the five deterministic financial calculators to `64`-digit `Decimal` precision with explicit output bounds (`10^24` monetary cap, `120,000`-month timeline cap), separate money/rate/duration precision rules, sub-minor-unit paradox rejection (`0`/`2`/`3` decimals), and fixed-point serialization (eliminating `1E+3`). Added backend-owned `CurrencyContext` (`backend/app/finance/currency.py`) across `11` supported currencies (`INR`, `USD`, `CAD`, `AUD`, `EUR`, `GBP`, `JPY`, `CNY`, `KRW`, `KWD`, `BHD`), scoped same-topic user-only currency inheritance, end-to-end propagation through OpenAPI & `CalculationCard.tsx` (removing conversation-wide frontend currency guessing), a narrow Round-2 numeric currency-drift fallback safeguard (`0` extra LLM calls), and a deterministic pre-execution input validation boundary (`backend/app/finance/input_validation.py`).
+- **Phase 5.0 Evaluation Harness Reliability & Measurement Integrity (`FC-005`, `FC-006`)** — Replaced per-request `TestClient` churn with a single persistent `asyncio` loop, `httpx.AsyncClient(ASGITransport)` with explicit FastAPI lifespan management, single-owner exactly-once provider cleanup, fine-grained request accounting, post-budget supplied-evidence capture (`provider_boundary_parity_verified`), decoupled subtopic `evidence_completeness`, and currency-sensitive evaluation scoring.
+- **Verified Offline Baseline (`0` live Groq calls in Phase 5.0–5.1):** Passes **219 offline backend tests**, **16 offline frontend tests**, `tsc --noEmit`, `next build`, exact `shared/contracts/openapi.json` parity, `20/20` valid unreviewed knowledge documents (`pending_human_review`), `30/30` routing benchmark, `21/21` retrieval benchmark (`Hit@3=100%`), and the 50-case offline integrated evaluation.
+- **Known Frontend Security Blocker Preserved Honestly:** `npm audit` reports `2` vulnerabilities (`1` moderate, `1` high) in `postcss <=8.5.22` via `next@15.5.29` (fix requires breaking upgrade to `next@16.5.1`). Preserved as a pre-release blocker without performing an unrelated breaking upgrade during Phase 5.1.
+- **Active Free-to-Use V1.0 Roadmap (Subscriptions, Billing & Monetization Removed / Deferred Indefinitely):**
+  - **Phase 5 (Active):** Financial accuracy, verification, reliability, and security (`5.0` & `5.1` verified offline; `5.2`–`5.3` calculator-prose/grounding verification & router hardening next).
+  - **Phase 6 (Planned):** Relational database, user login, saved financial profiles, persistent conversations, consent-controlled personalization, and essential user-facing functionality.
+  - **Phase 7 (Planned):** Final security review, end-to-end testing, and free public release.
 
 ---
 
@@ -117,6 +111,7 @@ Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.
 - **Independent code review remediation tracker (`FC-001`–`FC-026`; Phase 5.0 resolved `FC-005` & `FC-006`):** [docs/remediation_tracker.md](./docs/remediation_tracker.md)
 - **Human-review packet for the 4 jurisdiction-neutral SEC documents (Phase 4.6):** [docs/human_review_packet_neutral.md](./docs/human_review_packet_neutral.md)
 - **Run Phase 5.0 hardened 50-case offline integrated evaluation (0 live calls):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_e2e_evaluation.py --mode offline`
+- **Run Phase 5.1 Decimal safety, currency integrity & input validation tests (offline):** `.\backend\.venv\Scripts\python.exe -m pytest backend\tests\test_finance.py backend\tests\test_currency_and_validation.py -v`
 - **Run Phase 5.0 evaluation lifecycle & measurement regression suite (11 offline tests):** `.\backend\.venv\Scripts\python.exe -m pytest backend\tests\test_e2e_evaluation.py -v`
 - **Run controlled live evaluation pilot (hard max 16 Groq calls, 0 auto-retries, persistent async loop):** `.\backend\.venv\Scripts\python.exe .\backend\evaluations\run_e2e_evaluation.py --mode live-pilot --max-live-requests 16`
 - **Start offline mocked FastAPI server for zero-quota browser UI & mobile evaluation:** `.\backend\.venv\Scripts\python.exe .\backend\scripts\run_mock_browser_eval_server.py`

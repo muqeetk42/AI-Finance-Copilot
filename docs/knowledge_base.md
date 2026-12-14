@@ -674,16 +674,15 @@ Following the independent repository code review at Git HEAD `b7f25d0` (tracked 
 
 ---
 
-## 12. Planned Phase 6 Future Product Requirements (Recorded Only — Not Yet Implemented)
+## 12. Active V1.0 Roadmap (Free-to-Use Release — Revised Phase 5.1)
 
-The following longer-term Phase 6 product capabilities are explicitly preserved for future roadmap planning and remain **intentionally unimplemented** as of Phase 4.6:
+Finance Copilot V1.0 is focused on completing a reliable, secure, functional, and **free-to-use** financial education assistant. Subscriptions, billing, payment gateways, premium plans, and monetization have been removed from the active roadmap and deferred indefinitely unless explicitly requested.
 
-1. **Relational database foundation** — Structured persistence layer (**MySQL versus PostgreSQL remains an undecided architectural choice**).
-2. **User registration and login** — Account sign-up, credential security, and login lifecycle.
-3. **Customer financial onboarding** — Guided capture of jurisdiction, currency preference, financial goals, and baseline inputs.
-4. **Persistent user financial profiles** — Durable structured storage of user-confirmed profile parameters separate from transient turns.
-5. **Saved conversations** — Opt-in persistent conversation storage across sessions.
-6. **Consent-controlled personalization** — Explicit user-consent controls governing whether saved profile or history context personalizes future answers.
-7. **Financial dashboards and goals** — Dedicated visual dashboards, milestone tracking, and multi-goal progress views.
-8. **Customer privacy and authorization** — Encryption, PII minimization, strict row-level authorization/tenant isolation, audit logging, and deletion controls.
-9. **Subscription and billing management** — Plan tiers, billing lifecycle, entitlements, and payment integration.
+- **Phase 5 (Active):** Financial accuracy, verification, reliability, and security (`5.0` evaluation harness reliability & `5.1` currency integrity, Decimal safety & input validation completed offline; `5.2`–`5.3` calculator-prose/grounding verification & router hardening next).
+- **Phase 6 (Planned — Intentionally Unimplemented):**
+  1. **Relational database foundation** (MySQL vs. PostgreSQL choice finalized at Phase 6 kickoff).
+  2. **User registration and login** (credential security and session lifecycle).
+  3. **Saved user financial profiles & onboarding** (durable user-confirmed profile parameters).
+  4. **Persistent conversations & consent-controlled personalization** (opt-in conversation storage with explicit consent boundaries).
+  5. **Essential user-facing dashboards, goals, privacy, and authorization controls**.
+- **Phase 7 (Planned — Intentionally Unimplemented):** Final security review, end-to-end testing, and free public release.

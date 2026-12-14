@@ -2,20 +2,50 @@
 
 > **Review Baseline:** Git HEAD `b7f25d0` (Phases 0–4.6 independent read-only review, `2026-12-13`)  
 > **Total Findings Tracked:** `26` (`0` Critical, `7` High, `9` Medium, `7` Low, `3` Informational)  
-> **Completed Remediation Batch:** **Phase 5.0** — `FC-005` and `FC-006` resolved and verified offline (`2026-12-14`, `0` live Groq API calls). All other `24` findings remain recorded honestly without premature resolution.
+> **Completed Remediation Batches:**
+> - **Phase 5.0 (`2026-12-14`):** `FC-005` and `FC-006` resolved and verified offline (`0` live Groq API calls).
+> - **Phase 5.1 (`2026-12-14`):** `FC-002` and `FC-015` resolved; `FC-001` partially resolved (core structured currency pipeline, 11-currency registry, scoped inheritance, narrow drift safeguard, frontend/OpenAPI sync, and input validation boundary completed and verified offline; live Groq verification & broader Phase 5.2/5.3 verification/router work remain tracked).
 
 ---
 
 ## Summary Counts by Status
 
-| Severity | Total | Resolved | In Progress | Pending | Informational |
+| Severity | Total | Resolved | Partially Resolved | Pending | Informational |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **CRITICAL** | 0 | 0 | 0 | 0 | 0 |
-| **HIGH** | 7 | 2 | 0 | 5 | 0 |
-| **MEDIUM** | 9 | 0 | 0 | 9 | 0 |
+| **HIGH** | 7 | 3 | 1 | 3 | 0 |
+| **MEDIUM** | 9 | 1 | 0 | 8 | 0 |
 | **LOW** | 7 | 0 | 0 | 7 | 0 |
 | **INFORMATIONAL** | 3 | 0 | 0 | 0 | 3 |
-| **Total** | **26** | **2** | **0** | **21** | **3** |
+| **Total** | **26** | **4** | **1** | **18** | **3** |
+
+---
+
+## Phase 5.1 Remediated Findings (`FC-002`, `FC-015`, `FC-001`)
+
+### `FC-002` — Decimal Overflow & Numerical Safety (Milestone 5.1A)
+- **Severity:** `HIGH`
+- **Status:** `resolved` (Verified offline in Phase 5.1; `219/219` backend `pytest` passing)
+- **Original Root Cause:** `INTERNAL_DECIMAL_PRECISION = 50` caused unhandled `decimal.InvalidOperation` during `quantize(0.01)` on extreme schema-valid inputs (`CI_MAX_DAILY` ~`2.69e55`, `SIP_MAX` ~`5.1e53`, `SG_MAX` ~`5.1e53`, and `EF_TINY_CONTRIB` `1e-40` -> `1.2e54` months).
+- **Implemented Correction:** Raised working precision to `64` digits (`INTERNAL_DECIMAL_PRECISION = 64`), enforced explicit output bounds (`MAX_OUTPUT_MONETARY_AMOUNT = 10^24`, `MAX_ESTIMATED_MONTHS_OUTPUT = 120,000` months), added separate input precision/exponent guards for money (`<= 3dp`, exponent `[-12, 18]`), rates (`<= 8dp`), and durations (`<= 6dp`), wrapped arithmetic/quantization in controlled `FinancialNumericalBoundsError` / `FinancialPrecisionError`, and mapped them cleanly in `ToolDispatcher` (`numerical_bounds_exceeded` / `unsupported_monetary_precision`).
+- **Files Affected:** `backend/app/finance/models.py`, `compound_interest.py`, `recurring_investment.py`, `loan.py`, `emergency_fund.py`, `savings_goal.py`, `backend/app/finance/__init__.py`, `backend/app/tools/dispatcher.py`, `backend/tests/test_finance.py`.
+- **Verification:** All 4 reproduced overflow cases now raise controlled domain errors (`test_fc002_all_four_reported_decimal_overflows_raise_controlled_domain_errors`), while valid maximum bounds and near-zero rates (`0.0001%`, `0.000001%`) compute accurately (`test_fc002_maximum_accepted_bounds_and_near_zero_rates_succeed_accurately`).
+
+### `FC-015` — Sub-Minor-Unit Precision Paradoxes & Scientific Notation Serialization (Milestone 5.1A)
+- **Severity:** `MEDIUM`
+- **Status:** `resolved` (Verified offline in Phase 5.1; `219/219` backend + `16/16` frontend tests passing)
+- **Original Root Cause:** Inputs like `100.004` (Emergency Fund) and `1000.004` (Savings Goal) displayed as `100.00` / `1000.00` while driving `600.02` / `req=0.01` paradoxes; `str(Decimal("1E+3"))` leaked raw scientific notation into `validated_inputs`, deterministic summaries, and `CalculationCard`.
+- **Implemented Correction:** Added `validate_monetary_input_precision()` rejecting non-zero digits beyond the active currency's minor-unit precision (`0` for JPY/KRW, `2` default / USD/INR/etc., `3` for KWD/BHD) with `FinancialPrecisionError` while accepting exact trailing-zero values (`100.000`). Added `normalize_fixed_decimal()` + `format_decimal_fixed()` in backend (`models.py`, `tools/models.py`, `tools/formatter.py`) and `normalizeFixedPointString()` in `frontend/src/lib/formatting.ts`.
+- **Verification:** `test_fc015_sub_minor_unit_precision_rejected_and_fixed_point_serialization_eliminates_sci_notation` (`PASS`) and frontend `normalizeFixedPointString` test (`PASS`).
+
+### `FC-001` — Structured Currency Integrity, Scoped Inheritance, Propagation & Input Validation (Milestones 5.1B & 5.1C)
+- **Severity:** `HIGH`
+- **Status:** `partially_resolved` (Core structured currency pipeline, scoped inheritance, narrow drift safeguard, frontend/OpenAPI sync, and Milestone 5.1C input validation boundary completed & verified offline; remaining live Groq verification, full calculator-prose semantic verifier (`FC-004` / Phase 5.2), and broader router/history refactoring (`FC-003` / Phase 5.3) remain tracked)
+- **Implemented Correction:**
+  - Created `backend/app/finance/currency.py` with an 11-currency registry (`INR`, `USD`, `CAD`, `AUD`, `EUR`, `GBP`, `JPY`, `CNY`, `KRW`, `KWD`, `BHD`) with exact ISO minor units (`0`/`2`/`3`), compound-aware resolution (`CAD $10,000` -> `CAD`, `US$15,000` -> `USD`), strict ambiguity preservation (`$`/`dollars` and `¥` never assume `USD`/`JPY`), scoped same-topic user-only inheritance (`extract_same_topic_calc_user_turns` blocks unrelated rent & assistant leakage), end-to-end `CurrencyContext` propagation (`ToolDispatcher` -> Round-2 JSON -> `ChatCalculationItem` -> `shared/contracts/openapi.json` -> `CalculationCard.tsx`), removal of conversation-wide frontend guessing in `ChatInterface.tsx`, and narrow Round-2 numeric currency-drift safeguard (`currency_mismatch_fallback` with `0` extra LLM calls).
+  - Created `backend/app/finance/input_validation.py` cross-checking LLM-extracted arguments against explicit user magnitudes (`lakh`/`crore`, Indian/Western commas), annual percentage rates, months vs. years (including English word numbers), role anchors (`initial_investment` vs `monthly_contribution`, `existing_savings` vs `target_amount`, `essential_monthly_expenses`), explicit timing, follow-up overrides, and ambiguous alternatives before calculator execution (`input_contradiction` / `ambiguous_input_values`).
+- **Verification:** `23/23` tests in `backend/tests/test_currency_and_validation.py`, `219/219` total backend tests, `16/16` frontend tests, `tsc --noEmit`, `next build`, `OPENAPI_EXACT_MATCH: True`, `30/30` routing benchmark, `21/21` retrieval benchmark, and 50-case offline report (`e2e_eval_offline_20261214_070411Z.{json,md}`, `0` live Groq calls).
+- **Outstanding Scope (Tracked in Phase 5.2 / 5.3):** Live Groq pilot re-verification (`0` live calls permitted in Phase 5.1); full calculator-prose numerical consistency & semantic grounding verifier (`FC-004`, Phase 5.2); broader router & conversation-history refactoring including live FX phrase coverage (`E2E-H26`, `FC-003`, Phase 5.3).
 
 ---
 
@@ -97,8 +127,8 @@
 
 | ID | Severity | Component / Area | Status | Target Phase | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `FC-001` | `HIGH` | Unstructured currency pipeline (`$` -> `₹` drift, cross-turn contamination) | `pending` | Phase 5.1 | Evaluator-side detection added in Phase 5.0 (`FC-006`); runtime `CurrencyContext` deferred to Phase 5.1. |
-| `FC-002` | `HIGH` | Extreme schema-valid calculator inputs raise `decimal.InvalidOperation` | `pending` | Phase 5.1 | No calculator formula changes authorized in Phase 5.0. |
+| `FC-001` | `HIGH` | Unstructured currency pipeline (`$` -> `₹` drift, cross-turn contamination) | `partially_resolved` | **Phase 5.1 / 5.2–5.3** | Core `CurrencyContext` pipeline, 11-currency registry, scoped inheritance, narrow drift safeguard, frontend/OpenAPI sync & input validation completed offline (`23/23` tests); live Groq & broader semantic/router work deferred to Phase 5.2–5.3. |
+| `FC-002` | `HIGH` | Extreme schema-valid calculator inputs raise `decimal.InvalidOperation` | `resolved` | **Phase 5.1A** | Resolved & verified offline (`219/219` backend tests; 64-digit Decimal, `10^24` & `120,000m` bounds, `FinancialNumericalBoundsError`). |
 | `FC-003` | `HIGH` | Systematic `FinancialQueryRouter` regex/slot bugs & benchmark overfitting | `pending` | Phase 5.1 | No query-router refactoring authorized in Phase 5.0. |
 | `FC-004` | `HIGH` | Missing runtime grounding/attribution/consistency verifier & overstated `approved_for_production_use` | `pending` | Phase 5.1–5.2 | Full runtime verification engine deferred to Phase 5.1+. |
 | `FC-005` | `HIGH` | Evaluation `TestClient` + shared `AsyncGroq` event-loop closure & request accounting | `resolved` | **Phase 5.0** | Resolved & verified offline (`193/193` backend tests; `0` live calls). |
@@ -111,7 +141,7 @@
 | `FC-012` | `MEDIUM` | Knowledge base content vs metadata drift (rescinded SEC Form N-Q, `8%` neutral debt rule) | `pending` | Human Review / 5.2 | No knowledge document edits/approvals in Phase 5.0. |
 | `FC-013` | `MEDIUM` | Frontend outbound history retains orphaned user messages from failed/truncated turns | `pending` | Phase 5.2 | Deferred; untouched in Phase 5.0. |
 | `FC-014` | `MEDIUM` | Incomplete XML tag escaping in `context_builder.py` & standalone retriever year binding | `pending` | Phase 5.2 | Deferred; untouched in Phase 5.0. |
-| `FC-015` | `MEDIUM` | Sub-cent monetary display paradoxes & raw scientific notation (`1E+3`) | `pending` | Phase 5.1 | Deferred; untouched in Phase 5.0. |
+| `FC-015` | `MEDIUM` | Sub-cent monetary display paradoxes & raw scientific notation (`1E+3`) | `resolved` | **Phase 5.1A** | Resolved in Milestone 5.1A (minor-unit precision validation `0`/`2`/`3` dp + fixed-point serialization eliminating `1E+3`). |
 | `FC-016` | `MEDIUM` | Per-process request ceiling not multi-worker safe & dropped `Retry-After` on HTTP 429 | `pending` | Phase 5.2 / 6 | Deferred; untouched in Phase 5.0. |
 | `FC-017` | `LOW` | Frontend UX, focus ring a11y, fetch timeouts, `Date.now()` keys, memoization, `*italic*` | `pending` | Phase 5.3 / UI | Deferred; untouched in Phase 5.0. |
 | `FC-018` | `LOW` | Duplicate dead bold parser (`formatting.ts`) & bold spans suppressing `[S#]` chips | `pending` | Phase 5.3 / UI | Deferred; untouched in Phase 5.0. |
