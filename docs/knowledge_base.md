@@ -674,15 +674,12 @@ Following the independent repository code review at Git HEAD `b7f25d0` (tracked 
 
 ---
 
-## 12. Active V1.0 Roadmap (Free-to-Use Release — Revised Phase 5.1)
+## 12. Active V1.0 Roadmap (Free-to-Use Release — Updated Phase 5.3)
 
 Finance Copilot V1.0 is focused on completing a reliable, secure, functional, and **free-to-use** financial education assistant. Subscriptions, billing, payment gateways, premium plans, and monetization have been removed from the active roadmap and deferred indefinitely unless explicitly requested.
 
-- **Phase 5 (Active):** Financial accuracy, verification, reliability, and security (`5.0` evaluation harness reliability & `5.1` currency integrity, Decimal safety & input validation completed offline; `5.2`–`5.3` calculator-prose/grounding verification & router hardening next).
-- **Phase 6 (Planned — Intentionally Unimplemented):**
-  1. **Relational database foundation** (MySQL vs. PostgreSQL choice finalized at Phase 6 kickoff).
-  2. **User registration and login** (credential security and session lifecycle).
-  3. **Saved user financial profiles & onboarding** (durable user-confirmed profile parameters).
-  4. **Persistent conversations & consent-controlled personalization** (opt-in conversation storage with explicit consent boundaries).
-  5. **Essential user-facing dashboards, goals, privacy, and authorization controls**.
-- **Phase 7 (Planned — Intentionally Unimplemented):** Final security review, end-to-end testing, and free public release.
+- **Phase 5.3 (Completed):** Final AI reliability and security verification (offline & controlled `15/16` live Groq pilot verified; all `20` knowledge documents retain `pending_human_review` with `FC-012` flags documented on `sec-index-funds-v1`, `sec-high-interest-debt-v1`, `sec-asset-allocation-diversification-v1`, and `sec-compound-interest-v1`).
+- **Phase 6.1 (Next — Planned):** Database and authentication.
+- **Phase 6.2 (Planned):** Persistent profiles, conversation history and personalization.
+- **Phase 6.3 (Planned):** Dashboard, UI polish and application testing.
+- **Phase 7 (Planned):** Deployment and final product verification.

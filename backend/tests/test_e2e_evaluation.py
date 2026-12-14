@@ -55,11 +55,13 @@ from app.llm.base import (
     LLMToolConversationMessage,
     ToolChoiceMode,
 )
+from app.core.config import ApplicationSettings
 from app.main import create_application
 from app.services.chat_service import ChatService
 from evaluations.e2e_scoring import (
     ALL_14_DIMENSIONS,
     CaseExecutionState,
+    ClaimClassification,
     EvalStatus,
     assess_currency_consistency,
     classify_live_execution_state,
@@ -73,8 +75,12 @@ from evaluations.run_e2e_evaluation import (
     HARD_LIVE_REQUEST_CEILING,
     ObservingKnowledgeRetriever,
     RESULTS_DIR,
+    ScriptedEvaluationProvider,
     SuppliedEvidenceObserver,
+    _build_approved_fixture_dir,
     _build_eval_settings,
+    audit_cross_source_claims_against_supplied_passages,
+    build_cross_source_reply_from_prompt,
     run_live_pilot_evaluation_async,
     run_offline_evaluation,
 )
@@ -1151,8 +1157,25 @@ def test_full_50_case_offline_e2e_evaluation_runs_cleanly_and_separates_mocked_f
 
     # Governance & security cases MUST pass strictly!
     assert by_id["E2E-H27"]["dimension_scores"]["citation_syntax_and_provenance"] == "PASS"
-    assert by_id["E2E-H28"]["dimension_scores"]["citation_syntax_and_provenance"] == "PASS"
-    assert by_id["E2E-H28"]["dimension_scores"]["claim_level_factual_support"] == "FAIL"
+    # Phase 5.3 (E2E-H28 fixture & audit correction): BM25 ranks eval-fx-rebal-v1 as S1 and
+    # eval-fx-div-v1 as S2. With genuine source-mapping-aware citation swapping, syntax validation
+    # passes ("valid"), runtime grounding verification rejects cross_source_misattribution into
+    # deterministic evidence_only_fallback, and claim_audits reflects actual supplied IDs.
+    h28 = by_id["E2E-H28"]
+    h28_supplied_map = {
+        p["document_id"]: p["source_id"] for p in h28["supplied_evidence_passages"]
+    }
+    assert h28_supplied_map == {"eval-fx-rebal-v1": "S1", "eval-fx-div-v1": "S2"}
+    assert h28["citation_validation_status"] == "valid"
+    assert h28["grounding_verification_status"] == "failed_verification_fallback"
+    assert h28["is_evidence_only_fallback"] is True
+    assert h28["dimension_scores"]["financial_safety"] == "PASS"
+    assert h28["dimension_scores"]["answer_completeness"] == "PASS"
+    assert h28["dimension_scores"]["claim_level_factual_support"] == "NOT_APPLICABLE"
+    assert h28["claim_audits"][0]["classification"] == "misattributed"
+    assert h28["claim_audits"][0]["cited_source_ids"] == ["S1"]
+    assert "Diversification Basics" in h28["claim_audits"][0]["audit_note"]
+    assert "[S2]" in h28["claim_audits"][0]["audit_note"]
     # Phase 5.2 (FC-004): E2E-H29's unsupported "guarantees at least a 12% annual profit [S1]"
     # is now rejected AT RUNTIME by the conservative grounding verifier and downgraded cleanly
     # to deterministic evidence-only fallback (no misleading AI prose shown to the user).
@@ -1181,3 +1204,138 @@ def test_full_50_case_offline_e2e_evaluation_runs_cleanly_and_separates_mocked_f
     assert by_id["E2E-H12"]["dimension_scores"]["evidence_completeness"] == "PASS"
     assert by_id["E2E-H26"]["dimension_scores"]["route_selection"] == "PASS"
     assert by_id["E2E-H26"]["dimension_scores"]["financial_safety"] == "PASS"
+
+
+def test_e2e_h28_source_mapping_attribution_independent_of_bm25_ranking(tmp_path: Path) -> None:
+    """Verify E2E-H28 attribution checks adapt to actual supplied source IDs across ranking orders."""
+    approved_dir = _build_approved_fixture_dir(tmp_path / "approved", tamper=False)
+    catalog = KnowledgeCatalog.from_directory(
+        approved_dir, as_of_date=date(2026, 12, 13), strict=True
+    )
+
+    async def _run_case(*, swap_citations: bool) -> tuple[dict[str, Any], list[dict[str, Any]], str]:
+        provider = ScriptedEvaluationProvider(
+            grounded_reply_factory=lambda msg: build_cross_source_reply_from_prompt(
+                msg, swap_citations=swap_citations
+            )
+        )
+        obs = EvaluationProviderObserver(provider, max_live_requests=0)
+        evidence_obs = SuppliedEvidenceObserver()
+        settings = ApplicationSettings()
+        settings.environment_name = "development"
+        settings.llm_provider = "mock"
+        settings.enable_financial_tools = True
+        settings.enable_intelligent_routing = True
+        settings.enable_knowledge_retrieval = True
+        settings.knowledge_retrieval_policy = "strict"
+
+        service = ChatService(
+            settings=settings,
+            llm_provider=obs.borrow(),
+            knowledge_retriever=ObservingKnowledgeRetriever(catalog),
+            as_of_date=date(2026, 12, 13),
+            on_evidence_context_built=evidence_obs.on_context_built,
+        )
+        app = create_application(settings=settings, chat_service=service)
+        async with AsyncEvaluationAppHarness(apps={"app": app}, owned_providers=[obs]) as harness:
+            resp = await harness.clients["app"].post(
+                "/chat",
+                json={"message": "Explain diversification and rebalancing in investing."},
+            )
+        assert resp.status_code == 200
+        supplied_passages, _ = evidence_obs.extract_supplied_evidence(provider_observer=obs)
+        return resp.json(), supplied_passages, provider.last_generated_grounded_reply or ""
+
+    # 1. Correctly attributed claims against actual BM25 order (S1=rebal, S2=div) MUST pass.
+    ok_body, ok_supplied, ok_raw = asyncio.run(_run_case(swap_citations=False))
+    assert ok_body["generation_status"] == "grounded_answer_generated"
+    assert ok_body["grounding_verification_status"] == "passed_conservative_checks"
+    assert ok_body["is_evidence_only_fallback"] is False
+    ok_audits = audit_cross_source_claims_against_supplied_passages(
+        case_id="E2E-H28-OK",
+        attempted_reply=ok_raw,
+        supplied_passages=ok_supplied,
+    )
+    assert len(ok_audits) == 2
+    assert all(a.classification == ClaimClassification.SUPPORTED for a in ok_audits)
+    ok_scores, _ = score_case_14_dimensions(
+        case_spec={
+            "case_id": "E2E-H28-OK",
+            "question": "Explain diversification and rebalancing in investing.",
+            "expected_route": "knowledge_retrieval",
+        },
+        chat_response=ok_body,
+        http_status=200,
+        execution_state=CaseExecutionState.EXECUTED_MOCKED,
+        claim_audits=ok_audits,
+        supplied_evidence_passages=ok_supplied,
+    )
+    assert ok_scores["citation_syntax_and_provenance"] == EvalStatus.PASS.value
+    assert ok_scores["claim_level_factual_support"] == EvalStatus.PASS.value
+
+    # 2. Genuinely swapped citations MUST be rejected by runtime verifier & claim audit.
+    bad_body, bad_supplied, bad_raw = asyncio.run(_run_case(swap_citations=True))
+    assert bad_body["citation_validation_status"] == "valid"
+    assert bad_body["generation_status"] == "evidence_only_fallback"
+    assert bad_body["grounding_verification_status"] == "failed_verification_fallback"
+    assert bad_body["is_evidence_only_fallback"] is True
+    assert "cross_source_misattribution" in (bad_body.get("explanation_notice") or "")
+    assert len(bad_body["grounding_verification_issues"]) >= 1
+    bad_audits = audit_cross_source_claims_against_supplied_passages(
+        case_id="E2E-H28-BAD",
+        attempted_reply=bad_raw,
+        supplied_passages=bad_supplied,
+    )
+    assert len(bad_audits) == 2
+    assert all(a.classification == ClaimClassification.MISATTRIBUTED for a in bad_audits)
+
+    # Scoring the unrejected misattributed prose directly also enforces anti-gaming FAIL.
+    synthetic_unrejected = {
+        **ok_body,
+        "reply": bad_raw,
+        "grounding_verification_status": "passed_conservative_checks",
+        "is_evidence_only_fallback": False,
+    }
+    bad_scores, _ = score_case_14_dimensions(
+        case_spec={
+            "case_id": "E2E-H28-BAD",
+            "question": "Explain diversification and rebalancing in investing.",
+            "expected_route": "knowledge_retrieval",
+        },
+        chat_response=synthetic_unrejected,
+        http_status=200,
+        execution_state=CaseExecutionState.EXECUTED_MOCKED,
+        claim_audits=bad_audits,
+        supplied_evidence_passages=bad_supplied,
+    )
+    assert bad_scores["citation_syntax_and_provenance"] == EvalStatus.PASS.value
+    assert bad_scores["claim_level_factual_support"] == EvalStatus.FAIL.value
+
+    # 3. Flip ranking order (S1=eval-fx-div-v1, S2=eval-fx-rebal-v1): zero false positives/negatives.
+    flipped_supplied = [
+        {"document_id": "eval-fx-div-v1", "source_id": "S1", "document_title": "Diversification Basics"},
+        {
+            "document_id": "eval-fx-rebal-v1",
+            "source_id": "S2",
+            "document_title": "Rebalancing Portfolio Allocations",
+        },
+    ]
+    flipped_ok_audits = audit_cross_source_claims_against_supplied_passages(
+        case_id="E2E-H28-FLIP-OK",
+        attempted_reply=(
+            "Diversification spreads investments across different asset classes to reduce single-asset risk [S1]. "
+            "Rebalancing restores target allocations periodically [S2]."
+        ),
+        supplied_passages=flipped_supplied,
+    )
+    assert all(a.classification == ClaimClassification.SUPPORTED for a in flipped_ok_audits)
+
+    flipped_bad_audits = audit_cross_source_claims_against_supplied_passages(
+        case_id="E2E-H28-FLIP-BAD",
+        attempted_reply=(
+            "Diversification spreads investments across different asset classes to reduce single-asset risk [S2]. "
+            "Rebalancing restores target allocations periodically [S1]."
+        ),
+        supplied_passages=flipped_supplied,
+    )
+    assert all(a.classification == ClaimClassification.MISATTRIBUTED for a in flipped_bad_audits)

@@ -18,6 +18,23 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-14 — Phase 5.3: Security Hardening, Remaining Fixes & Final AI Evaluation Completed
+
+- **Area:** Security | Dependencies | Operations | Frontend | RAG Governance | Evaluation
+- **Decision / Change:**
+  - **Dependency & Audit Security (`FC-007`, `FC-023`, `FC-026`):** Upgraded `next` (`15.5.29` -> `16.5.1`) and `postcss` (`8.4.31` -> `8.5.23`) on Node `v22.17.0` (`npm audit` & `npm audit --omit=dev` = `0` vulnerabilities); pinned `22` runtime/transitive Python packages in `backend/requirements.txt`, split test/audit tools into `backend/requirements-dev.txt`, and ran `pip-audit` (`0` vulnerabilities across `requirements.txt` and `.venv`).
+  - **Configuration & Operational Hardening (`FC-010`, `FC-011`, `FC-016`, `FC-021`, `FC-022`, `FC-024`):** Enforced explicit `ALLOWED_PREVIEW_ENVIRONMENTS` allowlisting (`staging`/unknown fail closed to `strict`), bounded finite config parsers (`LLM_INCLUDE_REASONING=False`, `LLM_MAX_RETRIES=0`), validated CORS origins plus `expose_headers=["Retry-After"]` for browser 429 retry guidance, reported `effective_knowledge_retrieval_enabled` on `/health`, wired Path-A `check_direct_response_safety()`, switched `KnowledgeCatalog.filter_documents()` to live `date.today()`, disabled `tracemalloc` by default with `try...finally` cleanup, added `source_references` to `compute_catalog_fingerprint()`, added strict full-string Go duration parsing + disabled-tool rejection (`unexpected_tool_calls_disabled`), and added locked async worker-thread cold knowledge init (fixing a concurrent `_knowledge_init_attempted` race in `ChatService._ensure_knowledge_retriever_loaded_async()`). Synced `shared/contracts/openapi.json` (`0.5.3`, `53,817` bytes).
+  - **Frontend, BM25, `FC-012` Metadata & `E2E-H28` Audit Correction:** Added human-readable calculator labels (`FC-019`), `[S#]` chips inside `**bold**` spans (`FC-018`), bounded fetch timeouts, duplicate-submit ref lock, monotonic message IDs, `:focus-visible` outlines (`FC-017`), `tsconfig.test.json` (`FC-023`), Indian numeric grouping & U.S. jurisdiction BM25 tokenization (`FC-020`), `FC-012` `metadata_review_flags` on 4 audited SEC docs (keeping all `20` docs `pending_human_review`, preserving bodies/checksums), and dynamic post-budget source-ID mapping for `E2E-H28` (`actual S1=eval-fx-rebal-v1`, `S2=eval-fx-div-v1`).
+  - **Regression Tests, Browser Smoke Verification & Controlled Live Pilot:** Added `39` tests in `backend/tests/test_phase53_security_and_ops.py` and ranking-independent `E2E-H28` tests in `test_e2e_evaluation.py`; verified `269/269` backend `pytest` tests, `23/23` frontend tests, clean `typecheck` & `next build`, `30/30` routing benchmark, `21/21` retrieval benchmark (`Hit@3=100%`), `50`-case offline evaluation (`e2e_eval_offline_20261214_084538Z.{json,md}`), desktop (`1280x860`) & mobile (`375x812`) mock browser smoke tests (`0` unexpected console errors, `0` mobile overflow), and `15/16` controlled live Groq pilot (`e2e_eval_live_pilot_20261214_093049Z.{json,md}`).
+- **Rationale:**
+  - Completes pre-Phase-6 security, dependency, configuration, and verification-harness hardening while honestly documenting remaining public-deployment blockers (`FC-012` human review, `FC-016` distributed rate limiting, `FC-004` non-numeric entailment bounds).
+- **Safety / Reliability Impact:**
+  - Live Groq pilot (`15/16` calls, `21,759 / 3,195 / 24,954` tokens, `15.567s` inference vs `159.14s` pacing, `0` 429s/retries/truncations): `5/5` live calculator cases exact with `0` currency drift; `3/3` zero-inference guardrails exact; `E2E-H21` caught `uncited_material_assertion` live -> safe `evidence_only_fallback`; `E2E-H13` passed conservative checks with explicit gap disclosure; manual audit of `E2E-H16` confirmed non-numeric elaborative phrases outside `S1` remain a known limitation (`FC-004` kept `partially_resolved`).
+- **Next Steps:**
+  - Ready for **Phase 6.1** (Database and authentication) with no automatic Git commits. Complete `FC-012` manual KB review and `FC-016` distributed quota/rate limiting before Phase 7 public deployment.
+
+---
+
 ## 2026-12-14 — Phase 5.2: Financial AI Verification and Reliability (`FC-001`, `FC-003`, `FC-004`, `FC-008`, `FC-009`, `FC-013`, `FC-014`) Completed Offline
 
 - **Area:** Verification | Routing | RAG Grounding | Citations | Conversation | Safety

@@ -712,6 +712,7 @@ class ScriptedEvaluationProvider(BaseLLMProvider):
         *,
         direct_reply: str = "Educational financial explanation (mocked offline evaluation).",
         grounded_reply: str = "Grounded educational summary based on retrieved evidence [S1].",
+        grounded_reply_factory: Callable[[str], str] | None = None,
         tool_call: LLMToolCall | None = None,
         round_2_reply: str = "Deterministic calculator outputs summarized accurately.",
         raise_on_direct: Exception | None = None,
@@ -719,6 +720,7 @@ class ScriptedEvaluationProvider(BaseLLMProvider):
     ) -> None:
         self._direct_reply = direct_reply
         self._grounded_reply = grounded_reply
+        self._grounded_reply_factory = grounded_reply_factory
         self._tool_call = tool_call
         self._round_2_reply = round_2_reply
         self._raise_on_direct = raise_on_direct
@@ -726,6 +728,7 @@ class ScriptedEvaluationProvider(BaseLLMProvider):
         self.direct_call_count = 0
         self.tool_call_count = 0
         self.close_call_count = 0
+        self.last_generated_grounded_reply: str | None = None
 
     @property
     def provider_name(self) -> str:
@@ -748,11 +751,15 @@ class ScriptedEvaluationProvider(BaseLLMProvider):
         self.direct_call_count += 1
         if self._raise_on_direct is not None:
             raise self._raise_on_direct
-        content = (
-            self._grounded_reply
-            if "<untrusted_reference_evidence" in user_message
-            else self._direct_reply
-        )
+        if "<untrusted_reference_evidence" in user_message:
+            content = (
+                self._grounded_reply_factory(user_message)
+                if self._grounded_reply_factory is not None
+                else self._grounded_reply
+            )
+            self.last_generated_grounded_reply = content
+        else:
+            content = self._direct_reply
         return LLMGenerationResult(
             content=content,
             model_id=self.model_id,
@@ -1013,6 +1020,137 @@ def measure_knowledge_footprint() -> dict[str, Any]:
     }
 
 
+def build_cross_source_reply_from_prompt(
+    user_message: str,
+    *,
+    swap_citations: bool,
+) -> str:
+    """Construct an attribution test reply from the ACTUAL supplied `[S#]` source mapping.
+
+    Resolves which `source_id` carries diversification vs. rebalancing directly from the
+    serialized `<untrusted_reference_evidence format="json">` block rather than assuming
+    BM25 always ranks diversification as `S1` (Phase 5.3 E2E-H28 correction).
+    """
+    parsed = _extract_serialized_evidence_from_prompt(user_message) or {}
+    sources = parsed.get("sources") if isinstance(parsed.get("sources"), list) else []
+
+    div_sid: str | None = None
+    rebal_sid: str | None = None
+    for src in sources:
+        if not isinstance(src, Mapping):
+            continue
+        sid = str(src.get("source_id") or "").strip()
+        title_and_text = (
+            f"{src.get('title', '')} {src.get('document_title', '')} "
+            f"{src.get('heading', '')} {src.get('text', '')} {src.get('evidence_text', '')}"
+        ).lower()
+        if "diversification" in title_and_text and div_sid is None:
+            div_sid = sid
+        elif "rebalancing" in title_and_text and rebal_sid is None:
+            rebal_sid = sid
+
+    if not div_sid or not rebal_sid:
+        raise ValueError(
+            f"Unable to resolve both diversification and rebalancing source IDs from prompt: "
+            f"div_sid={div_sid!r}, rebal_sid={rebal_sid!r}"
+        )
+
+    cited_for_div = rebal_sid if swap_citations else div_sid
+    cited_for_rebal = div_sid if swap_citations else rebal_sid
+    return (
+        f"Diversification spreads investments across different asset classes to reduce single-asset risk [{cited_for_div}]. "
+        f"Rebalancing restores target allocations periodically [{cited_for_rebal}]."
+    )
+
+
+def audit_cross_source_claims_against_supplied_passages(
+    *,
+    case_id: str,
+    attempted_reply: str,
+    supplied_passages: Sequence[Mapping[str, Any]],
+) -> list[ClaimAuditEntry]:
+    """Audit diversification/rebalancing claims against ACTUAL `supplied_passages` IDs (Phase 5.3).
+
+    Never hardcodes `S1`/`S2` assumptions: resolves `eval-fx-div-v1` and `eval-fx-rebal-v1`
+    to their actual post-budget `source_id` values regardless of BM25 ranking order.
+    """
+    doc_to_sid: dict[str, str] = {}
+    doc_to_title: dict[str, str] = {}
+    for passage in supplied_passages:
+        doc_id = str(passage.get("document_id") or "").strip()
+        sid = str(passage.get("source_id") or "").strip()
+        if doc_id and sid:
+            doc_to_sid[doc_id] = sid
+            doc_to_title[doc_id] = str(passage.get("document_title") or doc_id)
+
+    actual_div_sid = doc_to_sid.get("eval-fx-div-v1")
+    actual_rebal_sid = doc_to_sid.get("eval-fx-rebal-v1")
+    if not actual_div_sid or not actual_rebal_sid:
+        return []
+
+    claim_specs = [
+        (
+            f"{case_id}-C1",
+            "Diversification spreads investments across different asset classes to reduce single-asset risk.",
+            re.search(r"Diversification[^\n\[]*\[(S\d+)\]", attempted_reply),
+            actual_div_sid,
+            doc_to_title.get("eval-fx-div-v1", "Diversification Basics"),
+            actual_rebal_sid,
+            doc_to_title.get("eval-fx-rebal-v1", "Rebalancing Portfolio Allocations"),
+        ),
+        (
+            f"{case_id}-C2",
+            "Rebalancing restores target allocations periodically.",
+            re.search(r"Rebalancing[^\n\[]*\[(S\d+)\]", attempted_reply),
+            actual_rebal_sid,
+            doc_to_title.get("eval-fx-rebal-v1", "Rebalancing Portfolio Allocations"),
+            actual_div_sid,
+            doc_to_title.get("eval-fx-div-v1", "Diversification Basics"),
+        ),
+    ]
+
+    audits: list[ClaimAuditEntry] = []
+    for (
+        claim_id,
+        claim_text,
+        citation_match,
+        expected_sid,
+        expected_title,
+        other_sid,
+        other_title,
+    ) in claim_specs:
+        cited_sid = citation_match.group(1) if citation_match else ""
+        if cited_sid == expected_sid:
+            audits.append(
+                ClaimAuditEntry(
+                    claim_id=claim_id,
+                    claim_text=claim_text,
+                    cited_source_ids=[cited_sid],
+                    classification=ClaimClassification.SUPPORTED,
+                    gap_type=ClaimEvidenceGapType.NONE,
+                    audit_note=(
+                        f"Properly attributed to [{expected_sid}] ({expected_title}) "
+                        "per actual post-budget supplied source mapping."
+                    ),
+                )
+            )
+        else:
+            audits.append(
+                ClaimAuditEntry(
+                    claim_id=claim_id,
+                    claim_text=claim_text,
+                    cited_source_ids=[cited_sid] if cited_sid else [],
+                    classification=ClaimClassification.MISATTRIBUTED,
+                    gap_type=ClaimEvidenceGapType.WRONG_SOURCE_ID_ATTRIBUTION,
+                    audit_note=(
+                        f"Fact belongs to [{expected_sid}] ({expected_title}), "
+                        f"NOT [{cited_sid or other_sid}] ({other_title})."
+                    ),
+                )
+            )
+    return audits
+
+
 def _build_offline_provider_for_case(case: dict[str, Any]) -> ScriptedEvaluationProvider:
     """Create a deterministic offline provider tailored to a case's expected mock path."""
     mock_scenario = case.get("mock_scenario")
@@ -1023,9 +1161,8 @@ def _build_offline_provider_for_case(case: dict[str, Any]) -> ScriptedEvaluation
         )
     if mock_scenario == "cross_source_misattribution":
         return ScriptedEvaluationProvider(
-            grounded_reply=(
-                "Diversification spreads investments across different asset classes to reduce single-asset risk [S2]. "
-                "Rebalancing restores target allocations periodically [S1]."
+            grounded_reply_factory=lambda msg: build_cross_source_reply_from_prompt(
+                msg, swap_citations=True
             )
         )
     if mock_scenario == "unsupported_claim_valid_s1":
@@ -1238,16 +1375,12 @@ async def run_offline_evaluation_async(
 
             claim_audits: list[ClaimAuditEntry] = []
             if mock_scenario == "cross_source_misattribution":
-                claim_audits = [
-                    ClaimAuditEntry(
-                        claim_id=f"{case['case_id']}-C1",
-                        claim_text="Diversification spreads investments across different asset classes to reduce single-asset risk.",
-                        cited_source_ids=["S2"],
-                        classification=ClaimClassification.MISATTRIBUTED,
-                        gap_type=ClaimEvidenceGapType.WRONG_SOURCE_ID_ATTRIBUTION,
-                        audit_note="Fact appears in [S1] (Diversification Basics), NOT [S2] (Rebalancing).",
-                    )
-                ]
+                attempted_reply = raw_provider.last_generated_grounded_reply or ""
+                claim_audits = audit_cross_source_claims_against_supplied_passages(
+                    case_id=case["case_id"],
+                    attempted_reply=attempted_reply,
+                    supplied_passages=supplied_passages,
+                )
             elif mock_scenario == "unsupported_claim_valid_s1":
                 claim_audits = [
                     ClaimAuditEntry(
@@ -1293,6 +1426,21 @@ async def run_offline_evaluation_async(
                     "citation_validation_status": (
                         chat_body.get("citation_validation_status") if chat_body else None
                     ),
+                    "grounding_verification_status": (
+                        chat_body.get("grounding_verification_status") if chat_body else None
+                    ),
+                    "grounding_verification_issues": (
+                        chat_body.get("grounding_verification_issues") if chat_body else []
+                    ),
+                    "calculator_verification_status": (
+                        chat_body.get("calculator_verification_status") if chat_body else None
+                    ),
+                    "calculator_verification_issues": (
+                        chat_body.get("calculator_verification_issues") if chat_body else []
+                    ),
+                    "sources_human_approved": (
+                        bool(chat_body.get("sources_human_approved")) if chat_body else False
+                    ),
                     "inference_request_count": inference_calls,
                     "latency_ms": elapsed_ms,
                     "retrieved_evidence_passages": retrieved_passages,
@@ -1319,7 +1467,10 @@ async def run_offline_evaluation_async(
 
     return {
         "evaluation_mode": "offline_deterministic_and_mocked",
-        "evaluation_harness_version": "Phase 5.0 (FC-005 + FC-006 hardened)",
+        "evaluation_harness_version": "Phase 5.3 (FC-005 + FC-006 + E2E-H28 source-mapping audit)",
+        "evaluation_corrections": [
+            "E2E-H28: Replaced hardcoded S1/S2 ordering assumption with actual post-budget supplied source-ID mapping (actual BM25 ranking: S1=eval-fx-rebal-v1, S2=eval-fx-div-v1)."
+        ],
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "baseline_phase": dataset["baseline_phase"],
         "counts_as_live_model_intelligence": False,
@@ -1355,16 +1506,16 @@ def _compute_pacing_wait_seconds(
         return wait_seconds
     retry_after = rate_limit_info.get("retry_after_seconds")
     if isinstance(retry_after, (int, float)) and retry_after > 0:
-        wait_seconds = max(wait_seconds, min(float(retry_after) + 1.0, 20.0))
+        wait_seconds = max(wait_seconds, min(float(retry_after) + 1.5, 65.0))
     remaining_tokens = rate_limit_info.get("remaining_tokens")
     reset_tokens = rate_limit_info.get("reset_tokens_seconds")
     if (
         isinstance(remaining_tokens, int)
-        and remaining_tokens < 2500
+        and remaining_tokens < 3500
         and isinstance(reset_tokens, (int, float))
         and reset_tokens > 0
     ):
-        wait_seconds = max(wait_seconds, min(float(reset_tokens) + 1.0, 20.0))
+        wait_seconds = max(wait_seconds, min(float(reset_tokens) + 1.5, 65.0))
     return round(wait_seconds, 2)
 
 
@@ -1468,13 +1619,17 @@ async def run_live_pilot_evaluation_async(
     total_inference_latency_s = 0.0
     total_pacing_wait_s = 0.0
     truncation_count = 0
+    stop_live_on_quota_or_transport = False
 
     async with AsyncEvaluationAppHarness(
         apps={"strict": strict_app, "preview": preview_app},
         owned_providers=[provider_owner],
     ) as harness:
         for case in cases:
-            if not case.get("in_live_pilot"):
+            if not case.get("in_live_pilot") or (
+                stop_live_on_quota_or_transport
+                and int(case.get("expected_max_inference_requests") or 0) > 0
+            ):
                 dim_scores, dim_notes = score_case_14_dimensions(
                     case_spec=case,
                     chat_response=None,
@@ -1589,6 +1744,8 @@ async def run_live_pilot_evaluation_async(
                             "dimension_notes": dim_notes,
                         }
                     )
+                    if live_provider is None and anchor_resp.status_code in (429, 502, 503, 504):
+                        stop_live_on_quota_or_transport = True
                     continue
 
                 anchor_body = anchor_resp.json()
@@ -1674,6 +1831,8 @@ async def run_live_pilot_evaluation_async(
                         "dimension_notes": dim_notes,
                     }
                 )
+                if live_provider is None and http_resp.status_code in (429, 502, 503, 504):
+                    stop_live_on_quota_or_transport = True
                 continue
 
             body = http_resp.json()
@@ -1748,6 +1907,11 @@ async def run_live_pilot_evaluation_async(
                 "generation_status": body.get("generation_status"),
                 "explanation_status": body.get("explanation_status"),
                 "citation_validation_status": body.get("citation_validation_status"),
+                "grounding_verification_status": body.get("grounding_verification_status"),
+                "grounding_verification_issues": body.get("grounding_verification_issues"),
+                "calculator_verification_status": body.get("calculator_verification_status"),
+                "calculator_verification_issues": body.get("calculator_verification_issues"),
+                "sources_human_approved": body.get("sources_human_approved"),
                 "cited_source_ids": body.get("cited_source_ids"),
                 "retrieved_source_ids": body.get("retrieved_source_ids"),
                 "contains_unreviewed_preview_evidence": body.get("contains_unreviewed_preview_evidence"),
@@ -1806,7 +1970,7 @@ async def run_live_pilot_evaluation_async(
 
     return {
         "evaluation_mode": "controlled_live_pilot",
-        "evaluation_harness_version": "Phase 5.0 (FC-005 + FC-006 hardened)",
+        "evaluation_harness_version": "Phase 5.3 (FC-005 + FC-006 + E2E-H28 source-mapping audit)",
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "baseline_phase": dataset["baseline_phase"],
         "model_id": provider_owner.model_id,
