@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 import re
 from typing import Any
 
+from app.finance.currency import has_conflicting_monetary_currencies
 from app.knowledge.models import Jurisdiction
 from app.knowledge.retrieval import (
     _detect_unsupported_jurisdiction_in_query,
@@ -124,9 +125,10 @@ _DURATION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _MONETARY_AMOUNT_PATTERN = re.compile(
-    r"(?:(?:\$|₹|€|£|rs\.?)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?|"
-    r"\b\d[\d,]*(?:\.\d+)?\s*(?:lakh|lakhs|crore|crores|dollars?|rupees?|usd|inr|eur|gbp)\b|"
-    r"\b(?:principal|loan|borrow|invest|save|saving|spend|expenses?|target|goal|amount)\s+(?:of\s+)?\d[\d,]*(?:\.\d+)?\b)",
+    r"(?:(?:\$|₹|€|£|¥|₩|rs\.?|us\$|ca\$|c\$|a\$|cn¥|jp¥|kd|bd)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?|"
+    r"\b(?:usd|inr|cad|aud|eur|gbp|jpy|cny|rmb|krw|kwd|bhd)\s*\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?|"
+    r"\b\d[\d,]*(?:\.\d+)?\s*(?:lakh|lakhs|crore|crores|dollars?|rupees?|euros?|pounds?|yen|yuan|won|dinars?|usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd)\b|"
+    r"\b(?:principal|loan|borrow|invest|save|saving|spend|expenses?|target|goal|amount|emi\s+on)\s+(?:of\s+)?(?:a\s+)?\d[\d,]*(?:\.\d+)?\b)",
     re.IGNORECASE,
 )
 
@@ -379,6 +381,54 @@ def _extract_same_topic_calc_context(
 
     collected_newest_first.reverse()
     return " ".join(collected_newest_first), [anchor_calc]
+
+
+def extract_same_topic_calc_user_turns(
+    question: str,
+    conversation_history: Sequence[LLMMessage | Mapping[str, Any]],
+) -> tuple[list[str], bool]:
+    """Return `(prior_same_topic_user_turns, is_follow_up)` for scoped currency & input inheritance.
+
+    Only collects contiguous prior USER turns on the same calculation topic when `question`
+    uses follow-up modifier language (or omits a standalone calculator topic while updating
+    an active calculation). Never scans unrelated turns or assistant messages.
+    """
+    cleaned = question.strip() if isinstance(question, str) else ""
+    prior_user_texts = _extract_prior_user_texts(conversation_history)
+    if not cleaned or not prior_user_texts:
+        return [], False
+
+    is_follow_up = bool(_FOLLOW_UP_MODIFIER_PATTERN.search(cleaned))
+    if not is_follow_up:
+        return [], False
+
+    current_calcs = _detect_candidate_calculators(cleaned)
+    anchor_calc: str | None = current_calcs[0] if current_calcs else None
+    collected_newest_first: list[str] = []
+
+    for prior_turn in reversed(prior_user_texts[-3:]):
+        turn_calcs = _detect_candidate_calculators(prior_turn)
+        turn_is_modifier = bool(_FOLLOW_UP_MODIFIER_PATTERN.search(prior_turn))
+
+        if turn_calcs:
+            if anchor_calc is None:
+                anchor_calc = turn_calcs[0]
+            if anchor_calc in turn_calcs:
+                collected_newest_first.append(prior_turn)
+                continue
+            break
+
+        if turn_is_modifier:
+            collected_newest_first.append(prior_turn)
+            continue
+
+        break
+
+    if anchor_calc is None or not collected_newest_first:
+        return [], False
+
+    collected_newest_first.reverse()
+    return collected_newest_first, True
 
 
 def _find_recent_pending_tax_question(prior_user_texts: list[str]) -> tuple[str | None, list[str]]:
@@ -675,8 +725,11 @@ class FinancialQueryRouter:
         # ------------------------------------------------------------------
         # Priority 4: Conflicting Currencies & Ambiguous Numerical Inputs
         # ------------------------------------------------------------------
-        currencies_found = _detect_currency_families(cleaned)
-        if len(currencies_found) >= 2:
+        # Phase 5.1B: Use compound-aware numeric currency conflict detection so
+        # `CAD $10,000` resolves cleanly to `CAD` and conceptual multi-currency prose
+        # (e.g., "inflation in USD vs EUR") is not falsely blocked as conflicting inputs.
+        has_currency_conflict, currencies_found = has_conflicting_monetary_currencies(cleaned)
+        if has_currency_conflict:
             return RouteDecision(
                 route=QueryRoute.CLARIFICATION_REQUIRED,
                 reason_code="conflicting_currencies",

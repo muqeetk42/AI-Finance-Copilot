@@ -29,6 +29,11 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.prompts import FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT
+from app.finance.currency import (
+    CurrencyContext,
+    check_explanation_currency_consistency,
+    resolve_currency_for_calculation,
+)
 from app.llm.base import (
     ALLOWED_CLIENT_HISTORY_ROLES,
     BaseLLMProvider,
@@ -358,14 +363,26 @@ def _serialize_tool_result_for_llm(record: ExecutedToolCallRecord) -> str:
             for key, value in execution.result.items()
             if key not in _REDUNDANT_LLM_RESULT_KEYS and key != "assumptions"
         }
+        minor_decimals = (
+            execution.currency.minor_unit_decimals
+            if execution.currency is not None
+            else 2
+        )
         payload: dict[str, Any] = {
             "tool": execution.tool_name,
             "status": execution.status.value,
             "inputs": execution.validated_inputs,
             "result": compact_outputs,
             "assumptions": execution.assumptions,
-            "rounding": "50-digit Decimal internally; 2dp ROUND_HALF_UP",
+            "rounding": f"64-digit Decimal internally; {minor_decimals}dp ROUND_HALF_UP",
         }
+        if execution.currency is not None:
+            payload["currency"] = {
+                "code": execution.currency.code,
+                "label": execution.currency.display_label,
+                "status": execution.currency.resolution_status.value,
+                "minor_unit_decimals": execution.currency.minor_unit_decimals,
+            }
     else:
         payload = {
             "tool": execution.tool_name,
@@ -589,6 +606,7 @@ class FinancialToolOrchestrator:
         user_message: str,
         *,
         conversation_history: Sequence[LLMMessage | Mapping[str, Any] | Any] = (),
+        currency_context: CurrencyContext | None = None,
     ) -> ToolOrchestrationResult:
         """Execute one bounded native tool-calling query (at most 2 LLM calls, 1 tool round)."""
         provider_name = self._provider.provider_name
@@ -822,6 +840,24 @@ class FinancialToolOrchestrator:
                 ),
             )
 
+        # Resolve structured backend currency context with strict scoped follow-up inheritance.
+        # Local import avoids circular module load while reusing the router's exact topic boundary.
+        from app.services.query_router import extract_same_topic_calc_user_turns
+
+        same_topic_prior_turns, is_calc_follow_up = extract_same_topic_calc_user_turns(
+            cleaned_user_message,
+            prepared_history,
+        )
+        resolved_currency = (
+            currency_context
+            if currency_context is not None
+            else resolve_currency_for_calculation(
+                cleaned_user_message,
+                same_topic_prior_user_texts=same_topic_prior_turns,
+                allow_follow_up_inheritance=is_calc_follow_up,
+            )
+        )
+
         # ------------------------------------------------------------------
         # Step 5: Execute each requested tool through our validated ToolDispatcher
         # ------------------------------------------------------------------
@@ -832,6 +868,9 @@ class FinancialToolOrchestrator:
             dispatcher_result = self._dispatcher.dispatch(
                 tool_call.tool_name,
                 tool_call.raw_arguments_json,
+                currency_context=resolved_currency,
+                user_message=cleaned_user_message,
+                same_topic_prior_user_texts=same_topic_prior_turns,
             )
             executed_records.append(
                 ExecutedToolCallRecord(
@@ -1091,6 +1130,52 @@ class FinancialToolOrchestrator:
                         "Deterministic financial calculation(s) succeeded, but the AI model "
                         "unexpectedly attempted additional tool calls during the final explanation "
                         "turn. Additional tool execution was blocked."
+                    ),
+                    stage="round_2_explanation",
+                ),
+            )
+
+        # Guard F (Phase 5.1B): Narrow deterministic currency-consistency safeguard.
+        # If Round-2 AI prose attaches an incompatible currency label to monetary figures
+        # (e.g., USD/$ -> ₹/INR, INR -> $, or invented currency on neutral inputs), discard
+        # the misleading explanation, preserve structured calculations, and serve the
+        # deterministic summary with ZERO extra LLM calls.
+        currency_safeguard = check_explanation_currency_consistency(
+            currency_context=resolved_currency,
+            explanation_text=round_2_result.content or "",
+        )
+        if not currency_safeguard.is_consistent:
+            logger.warning(
+                "Round-2 explanation discarded by currency safeguard (resolved=%s, output_markers=%s).",
+                resolved_currency.code or resolved_currency.resolution_status.value,
+                list(currency_safeguard.detected_output_markers),
+            )
+            return ToolOrchestrationResult(
+                status=OrchestrationStatus.PARTIAL_EXPLANATION_FAILED,
+                assistant_explanation=None,
+                deterministic_summary=self._build_deterministic_summary(successful_records),
+                tool_calls_requested=requested_count,
+                tool_executions=executed_records,
+                successful_calculations=successful_records,
+                validated_tool_inputs=validated_inputs_map,
+                assumptions=assumptions,
+                rounding_conventions=rounding_conventions,
+                provider=round_2_result.provider,
+                model_id=round_2_result.model_id,
+                is_mock=round_2_result.is_mock,
+                inference_request_count=inference_request_count,
+                tool_rounds_executed=tool_rounds_executed,
+                finish_reason=round_2_result.finish_reason,
+                was_truncated=round_2_result.was_truncated,
+                token_usage=aggregate_tokens,
+                total_latency_seconds=total_latency_seconds,
+                rate_limit_info=latest_rate_limit_snapshot,
+                error=OrchestrationErrorDetail(
+                    code="currency_mismatch_fallback",
+                    message=(
+                        "Deterministic financial calculation(s) succeeded, but the AI explanation "
+                        f"was replaced with a deterministic summary due to a currency mismatch: "
+                        f"{currency_safeguard.reason}"
                     ),
                     stage="round_2_explanation",
                 ),

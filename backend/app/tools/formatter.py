@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from app.finance.models import format_decimal_fixed
 from app.tools.models import ToolExecutionResult, ToolExecutionStatus
 
 # Explicit provenance note attached to deterministic summaries to distinguish
@@ -52,7 +53,7 @@ def format_exact_decimal_string(raw_value: Any) -> str:
     if not text:
         return "Not provided"
 
-    # Confirm the string represents a valid finite Decimal before applying comma grouping.
+    # Confirm the string represents a valid finite Decimal and expand scientific notation cleanly.
     try:
         parsed = Decimal(text)
         if not parsed.is_finite():
@@ -60,8 +61,9 @@ def format_exact_decimal_string(raw_value: Any) -> str:
     except InvalidOperation:
         return text
 
+    fixed_text = format_decimal_fixed(parsed)
     sign_prefix = ""
-    unsigned_text = text
+    unsigned_text = fixed_text
     if unsigned_text.startswith("-"):
         sign_prefix = "-"
         unsigned_text = unsigned_text[1:]
@@ -298,6 +300,26 @@ _TOOL_FORMATTERS = {
 }
 
 
+def _resolve_formatter_currency_header(
+    execution: ToolExecutionResult,
+    currency_label: str | None,
+) -> tuple[str | None, str]:
+    """Resolve safe monetary prefix and human-readable currency header from structured metadata."""
+    if currency_label and currency_label.strip():
+        cleaned = currency_label.strip()
+        return cleaned, cleaned
+
+    ctx = execution.currency
+    if ctx is None:
+        return None, "Not specified (currency-agnostic values)"
+
+    if ctx.is_resolved and ctx.code:
+        return ctx.code, f"{ctx.code} ({ctx.minor_unit_decimals} decimal place(s))"
+    if ctx.formatter_label:
+        return ctx.formatter_label, f"{ctx.formatter_label} (ambiguous symbol — ISO currency unspecified)"
+    return None, "Not specified (currency-agnostic values)"
+
+
 def format_tool_execution_result(
     execution: ToolExecutionResult,
     *,
@@ -314,8 +336,12 @@ def format_tool_execution_result(
             f"Deterministic Calculator Error ({execution.tool_name}): {error_message}"
         )
 
+    effective_label, header_label = _resolve_formatter_currency_header(execution, currency_label)
     formatter_fn = _TOOL_FORMATTERS.get(execution.tool_name, _format_generic_tool_result)
-    return formatter_fn(execution, currency_label)
+    formatted = formatter_fn(execution, effective_label)
+    if effective_label and header_label != effective_label:
+        formatted = formatted.replace(f"Currency: {effective_label}", f"Currency: {header_label}", 1)
+    return formatted
 
 
 def format_successful_tool_results(

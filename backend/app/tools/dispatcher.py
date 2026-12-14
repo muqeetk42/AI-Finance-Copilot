@@ -12,14 +12,25 @@ Responsibilities:
    sanitized error details without exposing stack traces or internal details.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
+import inspect
 import json
 import logging
 from typing import Any
 
 from pydantic import ValidationError
 
+from app.finance.currency import (
+    CurrencyContext,
+    CurrencyResolutionStatus,
+    make_unspecified_currency_context,
+)
+from app.finance.input_validation import (
+    FinancialInputValidationReport,
+    validate_extracted_tool_arguments,
+)
+from app.finance.models import FinancialCalculationError
 from app.tools.models import (
     MAX_TOOL_ARGUMENT_PAYLOAD_BYTES,
     ToolErrorDetail,
@@ -176,9 +187,14 @@ class ToolDispatcher:
         self,
         tool_name: str,
         arguments: str | Mapping[str, Any],
+        *,
+        currency_context: CurrencyContext | None = None,
+        user_message: str | None = None,
+        same_topic_prior_user_texts: Sequence[str] = (),
     ) -> ToolExecutionResult:
         """Validate tool authorization and arguments, invoke calculator, and return structured output."""
         cleaned_tool_name = tool_name.strip() if isinstance(tool_name, str) else ""
+        active_currency = currency_context or make_unspecified_currency_context()
 
         # Step 1: Reject unknown or unauthorized tool names immediately.
         tool_definition = self._registry.get(cleaned_tool_name)
@@ -186,11 +202,27 @@ class ToolDispatcher:
             return ToolExecutionResult(
                 tool_name=cleaned_tool_name or "<invalid>",
                 status=ToolExecutionStatus.ERROR,
+                currency=active_currency,
                 error=ToolErrorDetail(
                     code="unknown_tool",
                     message=(
                         f"Tool '{cleaned_tool_name}' is not registered or authorized. "
                         f"Available tools: {', '.join(self._registry.list_tool_names())}."
+                    ),
+                ),
+            )
+
+        # Reject conflicting currencies explicitly before executing any calculation.
+        if active_currency.resolution_status == CurrencyResolutionStatus.CONFLICTING:
+            return ToolExecutionResult(
+                tool_name=tool_definition.name,
+                status=ToolExecutionStatus.ERROR,
+                currency=active_currency,
+                error=ToolErrorDetail(
+                    code="conflicting_currencies",
+                    message=(
+                        active_currency.ambiguity_note
+                        or "Detected multiple conflicting currencies in one calculation."
                     ),
                 ),
             )
@@ -205,6 +237,7 @@ class ToolDispatcher:
             return ToolExecutionResult(
                 tool_name=tool_definition.name,
                 status=ToolExecutionStatus.ERROR,
+                currency=active_currency,
                 error=ToolErrorDetail(
                     code=parse_error.code,
                     message=parse_error.message,
@@ -226,6 +259,7 @@ class ToolDispatcher:
             return ToolExecutionResult(
                 tool_name=tool_definition.name,
                 status=ToolExecutionStatus.ERROR,
+                currency=active_currency,
                 error=ToolErrorDetail(
                     code="validation_error",
                     message=f"Invalid arguments for '{tool_definition.name}': {first_summary}",
@@ -233,9 +267,48 @@ class ToolDispatcher:
                 ),
             )
 
+        # Step 3B (Phase 5.1C): Cross-check extracted arguments against explicit user text.
+        validation_report: FinancialInputValidationReport | None = None
+        if user_message and user_message.strip():
+            serialized_validated = serialize_model_decimal_safe(validated_input_model)
+            validation_report = validate_extracted_tool_arguments(
+                tool_name=tool_definition.name,
+                raw_arguments=parsed_arguments,
+                validated_arguments=serialized_validated,
+                current_user_message=user_message,
+                same_topic_prior_user_texts=same_topic_prior_user_texts,
+            )
+            if not validation_report.is_valid_to_execute:
+                logger.info(
+                    "Tool '%s' blocked prior to execution by input validation (code=%s).",
+                    tool_definition.name,
+                    validation_report.error_code,
+                )
+                return ToolExecutionResult(
+                    tool_name=tool_definition.name,
+                    status=ToolExecutionStatus.ERROR,
+                    currency=active_currency,
+                    input_validation=validation_report,
+                    error=ToolErrorDetail(
+                        code=validation_report.error_code or "input_contradiction",
+                        message=(
+                            validation_report.summary_message
+                            or "Extracted calculator arguments contradicted your stated inputs."
+                        ),
+                        field_errors=list(validation_report.conflicting_fields),
+                    ),
+                )
+
         # Step 4: Execute the explicitly registered deterministic calculator callable.
         try:
-            calculator_output = tool_definition.handler(validated_input_model)
+            handler_sig = inspect.signature(tool_definition.handler)
+            handler_kwargs: dict[str, Any] = {}
+            if "minor_unit_decimals" in handler_sig.parameters:
+                handler_kwargs["minor_unit_decimals"] = active_currency.minor_unit_decimals
+            if "currency_code" in handler_sig.parameters:
+                handler_kwargs["currency_code"] = active_currency.code
+
+            calculator_output = tool_definition.handler(validated_input_model, **handler_kwargs)
             if not isinstance(calculator_output, tool_definition.output_model):
                 raise TypeError(
                     f"Tool handler returned unexpected output type '{type(calculator_output).__name__}'."
@@ -243,6 +316,22 @@ class ToolDispatcher:
 
             serialized_inputs = serialize_model_decimal_safe(validated_input_model)
             serialized_output = serialize_model_decimal_safe(calculator_output)
+        except FinancialCalculationError as domain_error:
+            # Return clean, controlled precision or numerical-bounds errors without stack traces.
+            logger.info(
+                "Tool '%s' returned controlled numerical error (code=%s).",
+                tool_definition.name,
+                domain_error.error_code,
+            )
+            return ToolExecutionResult(
+                tool_name=tool_definition.name,
+                status=ToolExecutionStatus.ERROR,
+                currency=active_currency,
+                error=ToolErrorDetail(
+                    code=domain_error.error_code,
+                    message=str(domain_error),
+                ),
+            )
         except Exception as execution_error:
             # Never expose raw exception messages or tracebacks across tool boundaries.
             logger.warning(
@@ -253,6 +342,7 @@ class ToolDispatcher:
             return ToolExecutionResult(
                 tool_name=tool_definition.name,
                 status=ToolExecutionStatus.ERROR,
+                currency=active_currency,
                 error=ToolErrorDetail(
                     code="execution_error",
                     message=(
@@ -264,6 +354,8 @@ class ToolDispatcher:
 
         # Extract top-level assumptions and rounding policy for explicit provenance.
         assumptions = list(serialized_output.get("assumptions", []))
+        if active_currency.ambiguity_note and active_currency.ambiguity_note not in assumptions:
+            assumptions.append(active_currency.ambiguity_note)
         rounding_convention = serialized_output.get("rounding_convention")
 
         return ToolExecutionResult(
@@ -273,4 +365,6 @@ class ToolDispatcher:
             result=serialized_output,
             assumptions=assumptions,
             rounding_convention=rounding_convention,
+            currency=active_currency,
+            input_validation=validation_report,
         )

@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.finance.currency import CurrencyContext
+from app.finance.input_validation import FinancialInputValidationReport
 from app.services.tool_orchestrator import RateLimitSnapshot
 from app.tools.models import ToolErrorDetail, ToolExecutionStatus
 
@@ -250,6 +252,14 @@ class ChatCalculationItem(BaseModel):
     rounding_convention: str | None = Field(
         default=None,
         description="Documented internal precision and monetary rounding convention.",
+    )
+    currency: CurrencyContext | None = Field(
+        default=None,
+        description="Backend-resolved structured currency context for this calculation.",
+    )
+    input_validation: FinancialInputValidationReport | None = Field(
+        default=None,
+        description="Deterministic cross-check of extracted inputs against explicit user text.",
     )
     error: ToolErrorDetail | None = Field(
         default=None,

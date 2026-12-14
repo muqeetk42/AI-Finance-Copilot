@@ -112,6 +112,8 @@ def _to_chat_calculation_item(record: ExecutedToolCallRecord) -> ChatCalculation
         result=execution.result,
         assumptions=list(execution.assumptions),
         rounding_convention=execution.rounding_convention,
+        currency=execution.currency,
+        input_validation=execution.input_validation,
         error=execution.error,
     )
 
@@ -520,7 +522,10 @@ class ChatService:
         )
         reply_text: str
 
-        if orchestration.is_mock:
+        if orchestration.is_mock and orchestration.status not in (
+            OrchestrationStatus.PARTIAL_EXPLANATION_FAILED,
+            OrchestrationStatus.FAILED,
+        ):
             explanation_status = "mock"
             explanation_source = "mock"
             reply_text = orchestration.assistant_explanation or ""

@@ -770,3 +770,250 @@ def test_rounding_boundary_enforces_round_half_up_not_bankers_rounding() -> None
     )
     assert non_exact_months.estimated_months_required == Decimal("14.29")
     assert non_exact_months.full_months_required == 15
+
+
+# ------------------------------------------------------------------------------
+# G. Phase 5.1A: Decimal Safety (FC-002) & Monetary Precision/Serialization (FC-015)
+# ------------------------------------------------------------------------------
+
+
+def test_fc002_all_four_reported_decimal_overflows_raise_controlled_domain_errors() -> None:
+    """Verify none of the four reported extreme-input scenarios crash with raw decimal.InvalidOperation."""
+    from app.finance import FinancialNumericalBoundsError
+    from app.tools import ToolExecutionStatus, create_financial_tool_dispatcher
+
+    dispatcher = create_financial_tool_dispatcher()
+
+    # 1. Max compound interest principal, 100% rate, 100 years, daily compounding (~2.69e55 > 1e24)
+    with pytest.raises(FinancialNumericalBoundsError):
+        calculate_compound_interest(
+            CompoundInterestInput(
+                principal="1000000000000",
+                nominal_annual_rate_percent="100",
+                duration_years="100",
+                compounding_frequency=CompoundingFrequency.DAILY,
+            )
+        )
+    ci_disp = dispatcher.dispatch(
+        "calculate_compound_interest",
+        {
+            "principal": "1000000000000",
+            "nominal_annual_rate_percent": "100",
+            "duration_years": "100",
+            "compounding_frequency": "daily",
+        },
+    )
+    assert ci_disp.status == ToolExecutionStatus.ERROR
+    assert ci_disp.error is not None
+    assert ci_disp.error.code == "numerical_bounds_exceeded"
+
+    # 2. Max recurring investment principal, monthly contribution, 100% rate, 1200 months (~5.1e53 > 1e24)
+    with pytest.raises(FinancialNumericalBoundsError):
+        calculate_recurring_investment(
+            RecurringInvestmentInput(
+                initial_investment="1000000000000",
+                monthly_contribution="1000000000000",
+                nominal_annual_return_rate_percent="100",
+                months=1200,
+            )
+        )
+
+    # 3a. Emergency fund with extreme tiny contribution (1e-40) -> rejected cleanly at validation
+    with pytest.raises(ValidationError):
+        EmergencyFundInput(
+            essential_monthly_expenses="1000000000000",
+            target_months="120",
+            existing_savings="0",
+            monthly_savings_contribution="1e-40",
+        )
+
+    # 3b. Emergency fund with valid 0.01 contribution on max target (1.2e16 months > 120,000 bound)
+    with pytest.raises(FinancialNumericalBoundsError):
+        calculate_emergency_fund(
+            EmergencyFundInput(
+                essential_monthly_expenses="1000000000000",
+                target_months="120",
+                existing_savings="0",
+                monthly_savings_contribution="0.01",
+            )
+        )
+
+    # 4a. Savings goal with max existing savings, 100% rate, 1200 months (~5.1e53 > 1e24)
+    with pytest.raises(FinancialNumericalBoundsError):
+        calculate_savings_goal(
+            SavingsGoalInput(
+                target_amount="1000000000000",
+                existing_savings="1000000000000",
+                duration_months=1200,
+                nominal_annual_return_rate_percent="100",
+            )
+        )
+
+    # 4b. Savings goal with 0 existing, max target, 100% rate, 1200 months (actionable 0.01 * annuity > 1e24)
+    with pytest.raises(FinancialNumericalBoundsError):
+        calculate_savings_goal(
+            SavingsGoalInput(
+                target_amount="1000000000000",
+                existing_savings="0",
+                duration_months=1200,
+                nominal_annual_return_rate_percent="100",
+            )
+        )
+
+
+def test_fc002_maximum_accepted_bounds_and_near_zero_rates_succeed_accurately() -> None:
+    """Verify valid extreme bounds and near-zero rates return exact bounded fixed-point results."""
+    # Loan EMI at maximum principal (1T), 100% rate, 1200 months stays well under 1e24 (~1e14 total)
+    max_loan = calculate_loan_emi(
+        LoanEMIInput(
+            principal="1000000000000",
+            nominal_annual_rate_percent="100",
+            duration_months=1200,
+        )
+    )
+    assert max_loan.monthly_payment == Decimal("83333333333.33")
+    assert max_loan.total_repayment > Decimal("99999999999999.00")
+
+    # Max principal compound interest at 10% daily for 100 years (~2.2e16 << 1e24) succeeds cleanly
+    max_ci = calculate_compound_interest(
+        CompoundInterestInput(
+            principal="1000000000000",
+            nominal_annual_rate_percent="10",
+            duration_years="100",
+            compounding_frequency=CompoundingFrequency.DAILY,
+        )
+    )
+    assert max_ci.future_value > Decimal("20000000000000000.00")
+
+    # Max SIP at 0% return (1T + 1200 * 1T = 1.201e15) succeeds cleanly
+    max_sip_zero = calculate_recurring_investment(
+        RecurringInvestmentInput(
+            initial_investment="1000000000000",
+            monthly_contribution="1000000000000",
+            nominal_annual_return_rate_percent="0",
+            months=1200,
+        )
+    )
+    assert max_sip_zero.future_value == Decimal("1201000000000000.00")
+
+    # Tiny valid contribution (0.01/mo) within 120,000-month bound succeeds cleanly
+    tiny_ef = calculate_emergency_fund(
+        EmergencyFundInput(
+            essential_monthly_expenses="100",
+            target_months="6",
+            existing_savings="0",
+            monthly_savings_contribution="0.01",
+        )
+    )
+    assert tiny_ef.estimated_months_required == Decimal("60000.00")
+    assert tiny_ef.full_months_required == 60000
+
+    # Near-zero annual rates (0.0001% and 0.000001%) compute cleanly without cancellation or ZeroDivisionError
+    near_zero_loan = calculate_loan_emi(
+        LoanEMIInput(principal="12000", nominal_annual_rate_percent="0.0001", duration_months=12)
+    )
+    assert near_zero_loan.monthly_payment == Decimal("1000.00")
+    assert near_zero_loan.total_interest >= Decimal("0.00")
+
+    near_zero_sip = calculate_recurring_investment(
+        RecurringInvestmentInput(
+            initial_investment="1000",
+            monthly_contribution="100",
+            nominal_annual_return_rate_percent="0.000001",
+            months=12,
+        )
+    )
+    assert near_zero_sip.future_value == Decimal("2200.00")
+
+
+def test_fc015_sub_minor_unit_precision_rejected_and_fixed_point_serialization_eliminates_sci_notation() -> None:
+    """Verify sub-minor-unit paradoxes are blocked and 1E+3 never leaks as scientific notation."""
+    from app.finance import FinancialPrecisionError, format_decimal_fixed
+    from app.tools import ToolExecutionStatus, create_financial_tool_dispatcher
+    from app.tools.formatter import format_exact_decimal_string, format_tool_execution_result
+
+    # 1. Reported EF paradox (100.004 at default 2dp) is explicitly rejected instead of silently displaying 100.00 -> 600.02
+    with pytest.raises(FinancialPrecisionError, match="2 decimal places"):
+        calculate_emergency_fund(
+            EmergencyFundInput(
+                essential_monthly_expenses="100.004",
+                target_months="6",
+                existing_savings="0",
+            )
+        )
+
+    # 2. Reported SG paradox (1000.004 vs 1000 at default 2dp) is explicitly rejected
+    with pytest.raises(FinancialPrecisionError, match="2 decimal places"):
+        calculate_savings_goal(
+            SavingsGoalInput(
+                target_amount="1000.004",
+                existing_savings="1000",
+                duration_months=12,
+            )
+        )
+
+    # 3. Trailing zeros representing exact 2dp values (100.000) are valid and normalized cleanly
+    exact_trailing = calculate_emergency_fund(
+        EmergencyFundInput(essential_monthly_expenses="100.000", target_months="6")
+    )
+    assert exact_trailing.essential_monthly_expenses == Decimal("100.00")
+    assert exact_trailing.target_emergency_fund == Decimal("600.00")
+
+    # 4. Multi-precision currency minor units: 0dp (JPY/KRW) and 3dp (KWD/BHD)
+    with pytest.raises(FinancialPrecisionError, match="0 decimal places"):
+        calculate_loan_emi(
+            LoanEMIInput(principal="100000.5", nominal_annual_rate_percent="5", duration_months=12),
+            minor_unit_decimals=0,
+            currency_code="JPY",
+        )
+    jpy_goal = calculate_savings_goal(
+        SavingsGoalInput(target_amount="10000", existing_savings="0", duration_months=12),
+        minor_unit_decimals=0,
+        currency_code="JPY",
+    )
+    assert format_decimal_fixed(jpy_goal.required_monthly_contribution) == "834"
+    assert format_decimal_fixed(jpy_goal.projected_ending_balance) == "10008"
+
+    kwd_ci = calculate_compound_interest(
+        CompoundInterestInput(
+            principal="10.125",
+            nominal_annual_rate_percent="5",
+            duration_years="1",
+            compounding_frequency=CompoundingFrequency.ANNUALLY,
+        ),
+        minor_unit_decimals=3,
+        currency_code="KWD",
+    )
+    assert format_decimal_fixed(kwd_ci.initial_principal) == "10.125"
+    assert format_decimal_fixed(kwd_ci.future_value) == "10.631"
+
+    # 5. Extreme exponent / >3dp monetary precision rejected at model boundary
+    for bad_money in ("1e-40", "1e500", "10.1234"):
+        with pytest.raises(ValidationError):
+            CompoundInterestInput(
+                principal=bad_money,
+                nominal_annual_rate_percent="5",
+                duration_years="1",
+                compounding_frequency=CompoundingFrequency.ANNUALLY,
+            )
+
+    # 6. Scientific notation (`1E+3`) is normalized to fixed-point (`1000` / `1000.00`) everywhere
+    dispatcher = create_financial_tool_dispatcher()
+    sci_res = dispatcher.dispatch(
+        "calculate_compound_interest",
+        {
+            "principal": "1E+3",
+            "nominal_annual_rate_percent": "5",
+            "duration_years": "1E+0",
+            "compounding_frequency": "annually",
+        },
+    )
+    assert sci_res.status == ToolExecutionStatus.SUCCESS
+    assert sci_res.validated_inputs is not None
+    assert sci_res.validated_inputs["principal"] == "1000"
+    assert sci_res.validated_inputs["duration_years"] == "1"
+    assert "E+" not in str(sci_res.model_dump())
+    assert format_exact_decimal_string("1E+3") == "1,000"
+    formatted_summary = format_tool_execution_result(sci_res)
+    assert "1E+3" not in formatted_summary
+    assert "1,000.00" in formatted_summary

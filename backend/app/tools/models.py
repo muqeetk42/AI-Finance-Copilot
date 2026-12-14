@@ -18,6 +18,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.finance.currency import CurrencyContext
+from app.finance.input_validation import FinancialInputValidationReport
+from app.finance.models import format_decimal_fixed
+
 # Valid tool name pattern: lowercase snake_case identifier (2 to 64 characters).
 TOOL_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 
@@ -86,6 +90,14 @@ class ToolExecutionResult(BaseModel):
     rounding_convention: str | None = Field(
         default=None,
         description="Documented precision and monetary rounding policy applied.",
+    )
+    currency: CurrencyContext | None = Field(
+        default=None,
+        description="Backend-resolved structured currency context carried per calculation.",
+    )
+    input_validation: FinancialInputValidationReport | None = Field(
+        default=None,
+        description="Deterministic cross-check of extracted inputs against explicit user text.",
     )
     error: ToolErrorDetail | None = Field(
         default=None,
@@ -159,7 +171,7 @@ def _serialize_value_decimal_safe(value: Any) -> Any:
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise ValueError("Cannot serialize non-finite Decimal value.")
-        return str(value)
+        return format_decimal_fixed(value)
     if isinstance(value, Enum):
         return value.value
     if isinstance(value, BaseModel):
