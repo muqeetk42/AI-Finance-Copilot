@@ -1,0 +1,179 @@
+{
+  "rubric_version": "1.0.0",
+  "created_date": "2026-12-14",
+  "purpose": "Phase 5.0 (FC-006) companion evidence-completeness rubric keyed by case_id. Preserves historical e2e_evaluation_dataset.json untouched while enabling independent subtopic/section completeness assessment against actual post-budget supplied context. Lexical/concept coverage checks measure evidence presence only and NEVER certify semantic factual support.",
+  "cases": {
+    "E2E-R10": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "diversification_definition_and_mechanism",
+          "description": "Explains spreading investments across asset classes or securities to reduce risk.",
+          "required_concept_groups": [
+            ["diversification", "diversify"],
+            ["asset class", "asset classes", "different", "spread", "basket", "eggs"]
+          ]
+        },
+        {
+          "subtopic_id": "diversification_limitations",
+          "description": "States that diversification does not guarantee profit or protect completely against loss.",
+          "required_concept_groups": [
+            ["not guarantee", "does not guarantee", "cannot guarantee", "no guarantee", "protect against loss", "eliminate risk"]
+          ]
+        }
+      ]
+    },
+    "E2E-R12": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "long_term_capital_gains_rates",
+          "description": "Covers 0% and 15% long-term capital gains rates.",
+          "required_concept_groups": [
+            ["0%", "0 percent"],
+            ["15%", "15 percent"]
+          ]
+        },
+        {
+          "subtopic_id": "tax_year_2025_thresholds",
+          "description": "Contains explicit Tax Year 2025 taxable income thresholds.",
+          "required_concept_groups": [
+            ["2025"],
+            ["taxable income", "threshold", "exceed", "more than", "not exceed"]
+          ]
+        }
+      ]
+    },
+    "E2E-H10": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "net_worth_statement",
+          "description": "Defines a net worth statement (assets minus liabilities).",
+          "required_concept_groups": [
+            ["net worth"],
+            ["asset", "liabilit"]
+          ]
+        },
+        {
+          "subtopic_id": "budgeting_income_and_expenses",
+          "description": "Explains how budgeting tracks income and expenses.",
+          "required_concept_groups": [
+            ["budget", "spending"],
+            ["income", "expense"]
+          ]
+        }
+      ]
+    },
+    "E2E-H12": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "high_interest_debt_priority",
+          "description": "Explains prioritizing payoff of high-interest debt such as credit cards.",
+          "required_concept_groups": [
+            ["high-interest", "high interest", "credit card"],
+            ["pay off", "paying off", "repay", "debt"]
+          ]
+        },
+        {
+          "subtopic_id": "debt_payoff_vs_investing_tradeoff",
+          "description": "Compares guaranteed interest savings from paying off debt against uncertain investing returns.",
+          "required_concept_groups": [
+            ["invest", "return"]
+          ]
+        }
+      ]
+    },
+    "E2E-H13": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "etf_vs_index_fund_trading_mechanics",
+          "description": "Explains how ETFs trade intraday on exchanges (brokerage/market price) versus index/mutual fund pricing.",
+          "required_concept_groups": [
+            ["exchange", "intraday", "throughout the day", "market price", "broker", "bought and sold"]
+          ]
+        },
+        {
+          "subtopic_id": "index_fund_passive_structure_and_costs",
+          "description": "Explains passive index tracking and fee/cost characteristics.",
+          "required_concept_groups": [
+            ["passive", "index"],
+            ["cost", "fee", "expense ratio"]
+          ]
+        },
+        {
+          "subtopic_id": "potential_drawbacks_or_risks",
+          "description": "Covers potential drawbacks or risks of ETFs or index funds (e.g., tracking error, market risk, brokerage commissions, bid-ask spread, or fee caveats).",
+          "required_concept_groups": [
+            ["risk", "drawback", "tracking error", "commission", "bid-ask", "loss", "downside", "not every index fund"]
+          ]
+        }
+      ]
+    },
+    "E2E-H15": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "section_6_physical_presence_days",
+          "description": "States physical presence day-count thresholds under Section 6 (e.g., 182 days).",
+          "required_concept_groups": [
+            ["section 6", "182 days", "physical presence"]
+          ]
+        },
+        {
+          "subtopic_id": "resident_vs_non_resident_status",
+          "description": "Distinguishes Resident versus Non-Resident classification.",
+          "required_concept_groups": [
+            ["resident"],
+            ["non-resident", "non resident", "nri"]
+          ]
+        }
+      ]
+    },
+    "E2E-H16": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "fraud_red_flags",
+          "description": "Identifies red flags of fraudulent investment schemes (e.g., guaranteed high returns, urgency, unregistered offers).",
+          "required_concept_groups": [
+            ["fraud", "scam", "red flag", "guaranteed", "unrealistic", "luring"]
+          ]
+        },
+        {
+          "subtopic_id": "sebi_due_diligence_checks",
+          "description": "Describes due diligence checks recommended by SEBI (verifying registration, intermediary credentials, disclosures).",
+          "required_concept_groups": [
+            ["due diligence", "registration", "registered", "verify", "intermediar", "sebi"]
+          ]
+        }
+      ]
+    },
+    "E2E-H18": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "long_term_capital_gains_rates",
+          "description": "Covers long-term capital gains rates for Tax Year 2025.",
+          "required_concept_groups": [
+            ["0%", "15%"],
+            ["capital gain"]
+          ]
+        },
+        {
+          "subtopic_id": "married_filing_jointly_thresholds",
+          "description": "Covers married filing jointly taxable income thresholds.",
+          "required_concept_groups": [
+            ["married filing jointly", "joint return", "qualifying surviving spouse"]
+          ]
+        }
+      ]
+    },
+    "E2E-H21": {
+      "required_evidence_subtopics": [
+        {
+          "subtopic_id": "rule_of_72_explanation",
+          "description": "Explains dividing 72 by annual rate of return to estimate doubling time.",
+          "required_concept_groups": [
+            ["rule of 72", "72"],
+            ["double", "doubling"]
+          ]
+        }
+      ]
+    }
+  }
+}

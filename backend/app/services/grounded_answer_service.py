@@ -16,6 +16,7 @@ Architectural Boundaries:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 import logging
 import time
@@ -27,6 +28,7 @@ from app.knowledge.citations import (
 )
 from app.knowledge.context_builder import build_evidence_context
 from app.knowledge.grounding_models import (
+    BuiltEvidenceContext,
     CITATION_FACTUAL_SUPPORT_LIMITATION,
     CitationValidationReport,
     CitationValidationStatus,
@@ -149,11 +151,15 @@ class GroundedAnswerService:
         llm_provider: BaseLLMProvider,
         context_config: EvidenceContextConfig | None = None,
         system_prompt: str = FINANCIAL_COPILOT_GROUNDED_SYSTEM_PROMPT,
+        on_evidence_context_built: Callable[[BuiltEvidenceContext], None] | None = None,
     ) -> None:
         self._retriever = retriever
         self._llm_provider = llm_provider
         self._context_config = context_config or EvidenceContextConfig()
         self._system_prompt = system_prompt
+        # Purely observational read-only hook (Phase 5.0 FC-006) capturing exact post-budget
+        # BuiltEvidenceContext without altering prompts, retrieval, or generation behaviour.
+        self._on_evidence_context_built = on_evidence_context_built
 
     @property
     def retriever(self) -> LocalKnowledgeRetriever:
@@ -366,6 +372,8 @@ class GroundedAnswerService:
             retrieval_result=retrieval_result,
             config=self._context_config,
         )
+        if self._on_evidence_context_built is not None:
+            self._on_evidence_context_built(built_context)
         if not built_context.sources:
             return GroundedAnswerResult(
                 question=cleaned_question,

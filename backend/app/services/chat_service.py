@@ -16,7 +16,7 @@ Design principles (Phase 4.5):
 - Never silently falls back from Groq to mock.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
 import logging
 from pathlib import Path
@@ -33,6 +33,8 @@ from app.core.prompts import (
 )
 from app.knowledge.catalog import DEFAULT_KNOWLEDGE_DATA_DIR, KnowledgeCatalog
 from app.knowledge.grounding_models import (
+    BuiltEvidenceContext,
+    EvidenceContextConfig,
     EvidenceSourceRecord,
     GenerationStatus,
     GroundedRateLimitSnapshot,
@@ -275,6 +277,8 @@ class ChatService:
         knowledge_data_dir: Path | None = None,
         query_router: FinancialQueryRouter | None = None,
         as_of_date: date | None = None,
+        evidence_context_config: EvidenceContextConfig | None = None,
+        on_evidence_context_built: Callable[[BuiltEvidenceContext], None] | None = None,
     ) -> None:
         self._settings: ApplicationSettings = settings or application_settings
         self._llm_provider: BaseLLMProvider | None = llm_provider
@@ -286,6 +290,10 @@ class ChatService:
         self._knowledge_init_attempted: bool = knowledge_retriever is not None
         self._query_router: FinancialQueryRouter | None = query_router
         self._as_of_date: date | None = as_of_date
+        self._evidence_context_config: EvidenceContextConfig | None = evidence_context_config
+        self._on_evidence_context_built: Callable[[BuiltEvidenceContext], None] | None = (
+            on_evidence_context_built
+        )
         self._tool_orchestrator: FinancialToolOrchestrator | None = None
         self._grounded_service: GroundedAnswerService | None = None
         self._query_service: FinancialQueryService | None = None
@@ -355,7 +363,9 @@ class ChatService:
         self._grounded_service = GroundedAnswerService(
             retriever=retriever,
             llm_provider=provider,
+            context_config=self._evidence_context_config,
             system_prompt=FINANCIAL_COPILOT_GROUNDED_SYSTEM_PROMPT,
+            on_evidence_context_built=self._on_evidence_context_built,
         )
         return self._grounded_service
 
