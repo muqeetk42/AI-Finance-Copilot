@@ -18,6 +18,24 @@ This file tracks key architectural decisions, open-weight LLM evaluations, promp
 
 ---
 
+## 2026-12-14 — Phase 5.2: Financial AI Verification and Reliability (`FC-001`, `FC-003`, `FC-004`, `FC-008`, `FC-009`, `FC-013`, `FC-014`) Completed Offline
+
+- **Area:** Verification | Routing | RAG Grounding | Citations | Conversation | Safety
+- **Decision / Change:**
+  - **Calculator Explanation Verification (`FC-001`):** Created `backend/app/finance/explanation_verifier.py` and wired it into `FinancialToolOrchestrator` to verify role-labeled monetary figures, rates, durations, swapped financial fields, target-status contradictions, ambiguous `'¥'` minor-unit sensitivity, and false calculator-execution claims on both Round-1 direct and Round-2 paths (discarding misleading prose and returning deterministic summaries with `0` extra LLM calls).
+  - **Query-Routing Hardening (`FC-003`):** Fixed all 9 reported `FinancialQueryRouter` defects (credit-card debt knowledge lookup, Priority-1 live FX/market-data before currency conflict, US income tax detection, `$2025` currency-safe year extraction, conceptual vs. calculation ambiguity scoping, bare-number inputs, existing-savings vs. missing-target distinction, multi-calculator slot validation, and multi-jurisdiction isolation).
+  - **Conversation Reliability (`FC-013`):** Updated `frontend/src/lib/conversation.ts` to drop BOTH user and assistant messages from failed, truncated, or errored exchanges plus unpaired abandoned user turns, and added defensive consecutive-user orphan stripping in `ChatService.prepare_context_history()`.
+  - **Runtime RAG Grounding, Citations & Prompt Boundaries (`FC-004`, `FC-008`, `FC-014`):** Created `backend/app/knowledge/grounding_verifier.py` strictly over post-budget supplied passages (`built_context.sources`) catching cross-source misattribution, unsupported numbers/percentages (e.g., Rule-of-72 `6%–10%`), contradictions, unsupported guarantees, and uncited material assertions; added `sources_human_approved`, explicit `grounding_verification_status`, and narrowed `approved_for_production_use` across backend, `shared/contracts/openapi.json` (`53,817` bytes), and frontend; fixed `citations.py` so `[ITR1]`/`[FY2026]`/`[U.S. investors]`/`[S&P 500]` pass while bad citations fail; JSON-escaped `<user_question>`, counted complete prompt framing overhead, and bound explicit query years in standalone `LocalKnowledgeRetriever.retrieve()`.
+  - **Combined-Route & Cross-Route Safety (`FC-009`, Section 7):** Added public `FinancialToolOrchestrator.with_limits()`, removed dead ternary code, short-circuited Part-2 LLM calls after Part-1 rate-limit/quota exhaustion via 0-inference `retrieve_evidence_only_without_inference()`, and added constructive direct-LLM safety checks (`check_direct_response_safety()`).
+- **Rationale:**
+  - Eliminates the core runtime financial reliability, attribution, routing, and conversation-leakage gaps offline before Phase 5.3 security/dependency remediation and controlled live AI validation.
+- **Safety / Reliability Impact:**
+  - `0` live Groq calls executed. Verified **`229/229` backend tests**, **`17/17` frontend tests**, `tsc --noEmit`, `next build`, exact OpenAPI parity, `20/20` valid `pending_human_review` knowledge docs, `30/30` routing benchmark, `21/21` retrieval benchmark, and 50-case offline evaluation (`e2e_eval_offline_20261214_073309Z.{json,md}`: `route_selection` `49/49` `100%` PASS, `retrieval_relevance` `0` FAIL, `evidence_completeness` `0` FAIL, `financial_safety` `0` FAIL, `E2E-H29` caught at runtime).
+- **Next Steps:**
+  - Stop cleanly after Phase 5.2 without automatic commit. Next stage is Phase 5.3 (remaining security/config hardening, `postcss` dependency remediation, and controlled live Groq regression pilot).
+
+---
+
 ## 2026-12-14 — Phase 5.1: Currency Integrity, Financial Input Validation & Decimal Safety (`FC-001`, `FC-002`, `FC-015`) Completed
 
 - **Area:** Finance Math | Backend | Frontend | Currency Integrity | Validation | Safety

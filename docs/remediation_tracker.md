@@ -4,7 +4,8 @@
 > **Total Findings Tracked:** `26` (`0` Critical, `7` High, `9` Medium, `7` Low, `3` Informational)  
 > **Completed Remediation Batches:**
 > - **Phase 5.0 (`2026-12-14`):** `FC-005` and `FC-006` resolved and verified offline (`0` live Groq API calls).
-> - **Phase 5.1 (`2026-12-14`):** `FC-002` and `FC-015` resolved; `FC-001` partially resolved (core structured currency pipeline, 11-currency registry, scoped inheritance, narrow drift safeguard, frontend/OpenAPI sync, and input validation boundary completed and verified offline; live Groq verification & broader Phase 5.2/5.3 verification/router work remain tracked).
+> - **Phase 5.1 (`2026-12-14`):** `FC-002` and `FC-015` resolved; `FC-001` partially resolved offline (`0` live Groq API calls).
+> - **Phase 5.2 (`2026-12-14`):** `FC-003`, `FC-008`, `FC-009`, `FC-013`, and `FC-014` resolved offline; `FC-001` and `FC-004` completed offline and marked `partially_resolved` pending the controlled Phase 5.3 live Groq regression pilot (`0` live Groq API calls).
 
 ---
 
@@ -13,11 +14,25 @@
 | Severity | Total | Resolved | Partially Resolved | Pending | Informational |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **CRITICAL** | 0 | 0 | 0 | 0 | 0 |
-| **HIGH** | 7 | 3 | 1 | 3 | 0 |
-| **MEDIUM** | 9 | 1 | 0 | 8 | 0 |
+| **HIGH** | 7 | 4 | 2 | 1 | 0 |
+| **MEDIUM** | 9 | 5 | 0 | 4 | 0 |
 | **LOW** | 7 | 0 | 0 | 7 | 0 |
 | **INFORMATIONAL** | 3 | 0 | 0 | 0 | 3 |
-| **Total** | **26** | **4** | **1** | **18** | **3** |
+| **Total** | **26** | **9** | **2** | **12** | **3** |
+
+---
+
+## Phase 5.2 Remediated Findings (`FC-001`, `FC-003`, `FC-004`, `FC-008`, `FC-009`, `FC-013`, `FC-014`)
+
+- **`FC-001` (`HIGH`, `partially_resolved` — complete offline, awaiting Phase 5.3 live Groq pilot):** Added conservative deterministic calculator-explanation verification (`backend/app/finance/explanation_verifier.py`) checking role-labeled monetary amounts, rates, durations, swapped financial fields, target-status contradictions, ambiguous `'¥'` minor-unit sensitivity, and false calculator-execution claims on Round-1/Round-2 paths (`FinancialToolOrchestrator`). On failure, preserves structured calculator outputs, discards misleading prose, serves deterministic summary with `0` extra LLM calls, and surfaces `calculator_verification_status`.
+- **`FC-003` (`HIGH`, `resolved` offline):** Hardened `FinancialQueryRouter` (`backend/app/services/query_router.py`): generalized credit-card / high-interest debt knowledge routing (`E2E-H12`), prioritized live market/FX conversion requests before currency conflicts (`E2E-H26`), fixed US income tax detection, prevented `$2025`/`₹2025` monetary figures from being misread as tax years, scoped numeric-choice ambiguity strictly to calculation intent, supported bare-number calculator inputs, prevented existing savings from masking missing savings targets, validated slots across ALL calculators in multi-calculator prompts, and isolated multi-jurisdiction statutory tax requests cleanly. Verified `30/30` routing benchmark + `49/49` applicable `route_selection=PASS` (`0 FAIL`) on the 50-case offline evaluation.
+- **`FC-004` (`HIGH`, `partially_resolved` — complete offline, awaiting Phase 5.3 live Groq pilot):** Added conservative runtime grounding verifier (`backend/app/knowledge/grounding_verifier.py`) wired into `GroundedAnswerService` strictly over exact post-budget supplied passages (`built_context.sources`). Detects cross-source misattribution (including historical ETF vs. index-fund swap), unsupported numbers/percentages (including Rule-of-72 `6%–10%` range), contradictions, unsupported investment guarantees, uncited material assertions, and missing evidence (`E2E-H29` rejected at runtime -> `EVIDENCE_ONLY_FALLBACK`). Added `sources_human_approved`, explicit `grounding_verification_status`, narrowed `approved_for_production_use`, synced `shared/contracts/openapi.json` (`53,817` bytes) and updated frontend `KnowledgeSources.tsx` / `ChatInterface.tsx`.
+- **`FC-008` (`MEDIUM`, `resolved` offline):** Scoped citation syntax validation (`backend/app/knowledge/citations.py`) to exact backend-assigned source prefixes so legitimate financial brackets (`[ITR1]`, `[FY2026]`, `[U.S. investors]`, `[S&P 500]`) pass cleanly while fabricated/malformed tokens (`[S99]`, `[S0]`, `[S-1]`, `[S]`, `[S1a]`, `[Source 1]`, `[1]`) remain strictly rejected; verified frontend parity in `frontend/src/lib/citations.test.ts`.
+- **`FC-009` (`MEDIUM`, `resolved` offline):** Added public `FinancialToolOrchestrator.with_limits()` so `FinancialQueryService` never touches private `_registry`/`_dispatcher` or drops configured limits, removed dead ternary code, added a rate-limit/quota short-circuit skipping Part-2 upstream LLM calls after Part-1 429/quota exhaustion while still retrieving eligible local evidence with `0` extra calls (`retrieve_evidence_only_without_inference`), and preserved partial calculation/evidence results and error reasons under the hard `<= 2` inference ceiling.
+- **`FC-013` (`MEDIUM`, `resolved` offline):** Updated `frontend/src/lib/conversation.ts` to pair user+assistant turns and exclude BOTH sides of failed, truncated, or `retrieval_error` exchanges plus abandoned unpaired user turns, and added defensive consecutive-user orphan stripping in `ChatService.prepare_context_history()`.
+- **`FC-014` (`MEDIUM`, `resolved` offline):** JSON-escaped `<user_question format="json">` in `backend/app/knowledge/context_builder.py` preventing case-variant or injected tags (`</USER_QUESTION>`, `<grounding_constraints>`) from breaking framing, accounted for complete prompt framing overhead in `estimated_overhead_tokens`, and bound explicit query tax years into standalone `LocalKnowledgeRetriever.retrieve()` for historical-year matching.
+- **Verification (`0` live Groq calls):** `229/229` backend `pytest` tests (`10` new in `backend/tests/test_phase52_verification.py`), `17/17` frontend tests, `tsc --noEmit` (`0` errors), `next build`, `OPENAPI_EXACT_MATCH: True`, `20/20` valid unreviewed KB docs (`pending_human_review`), `30/30` routing benchmark, `21/21` retrieval benchmark (`Hit@3=100%`), and 50-case offline report (`e2e_eval_offline_20261214_073309Z.{json,md}`).
+- **Pending for Phase 5.3:** Controlled live Groq regression pilot (`FC-001`/`FC-004` live check), remaining security/runtime hardening (`FC-007` `postcss` CVE, `FC-010`, `FC-011`, `FC-016`, `FC-019`, `FC-021`), and human review of the `20` knowledge documents (`FC-012`).
 
 ---
 
@@ -127,20 +142,20 @@
 
 | ID | Severity | Component / Area | Status | Target Phase | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `FC-001` | `HIGH` | Unstructured currency pipeline (`$` -> `₹` drift, cross-turn contamination) | `partially_resolved` | **Phase 5.1 / 5.2–5.3** | Core `CurrencyContext` pipeline, 11-currency registry, scoped inheritance, narrow drift safeguard, frontend/OpenAPI sync & input validation completed offline (`23/23` tests); live Groq & broader semantic/router work deferred to Phase 5.2–5.3. |
-| `FC-002` | `HIGH` | Extreme schema-valid calculator inputs raise `decimal.InvalidOperation` | `resolved` | **Phase 5.1A** | Resolved & verified offline (`219/219` backend tests; 64-digit Decimal, `10^24` & `120,000m` bounds, `FinancialNumericalBoundsError`). |
-| `FC-003` | `HIGH` | Systematic `FinancialQueryRouter` regex/slot bugs & benchmark overfitting | `pending` | Phase 5.1 | No query-router refactoring authorized in Phase 5.0. |
-| `FC-004` | `HIGH` | Missing runtime grounding/attribution/consistency verifier & overstated `approved_for_production_use` | `pending` | Phase 5.1–5.2 | Full runtime verification engine deferred to Phase 5.1+. |
-| `FC-005` | `HIGH` | Evaluation `TestClient` + shared `AsyncGroq` event-loop closure & request accounting | `resolved` | **Phase 5.0** | Resolved & verified offline (`193/193` backend tests; `0` live calls). |
+| `FC-001` | `HIGH` | Unstructured currency pipeline & calculator-prose consistency | `partially_resolved` | **Phase 5.1–5.3** | Complete offline (Phase 5.1 currency/input validation + Phase 5.2 full calculator-explanation verifier & `'¥'` precision check); awaiting Phase 5.3 live Groq pilot. |
+| `FC-002` | `HIGH` | Extreme schema-valid calculator inputs raise `decimal.InvalidOperation` | `resolved` | **Phase 5.1A** | Resolved & verified offline (`229/229` backend tests; 64-digit Decimal, `10^24` & `120,000m` bounds, `FinancialNumericalBoundsError`). |
+| `FC-003` | `HIGH` | Systematic `FinancialQueryRouter` regex/slot bugs & benchmark overfitting | `resolved` | **Phase 5.2** | Resolved offline (`30/30` routing benchmark + `49/49` `100%` applicable `route_selection=PASS` on 50-case eval; `E2E-H12` & `E2E-H26` fixed). |
+| `FC-004` | `HIGH` | Missing runtime grounding/attribution/consistency verifier & overstated `approved_for_production_use` | `partially_resolved` | **Phase 5.2–5.3** | Conservative runtime grounding verifier, `sources_human_approved`, explicit verification statuses & narrowed `approved_for_production_use` verified offline; awaiting Phase 5.3 live Groq pilot. |
+| `FC-005` | `HIGH` | Evaluation `TestClient` + shared `AsyncGroq` event-loop closure & request accounting | `resolved` | **Phase 5.0** | Resolved & verified offline (`0` live calls). |
 | `FC-006` | `HIGH` | Pre-budget evidence capture, HTTP 200 error state misclassification, doc-ID completeness, currency-blind scorer | `resolved` | **Phase 5.0** | Resolved & verified offline (`50/50` offline eval + `11/11` eval tests). |
-| `FC-007` | `HIGH` | Frontend transitive `postcss@8.4.31` High CVEs via `next@15.5.29` | `pending` | Pre-Phase 6 | Dependency upgrades prohibited in Phase 5.0. |
-| `FC-008` | `MEDIUM` | False-positive citation rejection on `[ITR1]`, `[FY2026]`, `[U.S. investors]`, `[S&P 500]` | `pending` | Phase 5.1 | Deferred; untouched in Phase 5.0. |
-| `FC-009` | `MEDIUM` | `COMBINED` private state access, dropped config, Part-2 call after 429, dead code | `pending` | Phase 5.1 | Deferred; untouched in Phase 5.0. |
-| `FC-010` | `MEDIUM` | Production `tracemalloc.start()`/`stop()` without `try...finally` in `indexing.py` | `pending` | Phase 5.2 | Deferred; untouched in Phase 5.0. |
-| `FC-011` | `MEDIUM` | Feature-flag mismatch, `APP_ENV` blocklist vs allowlist, frozen `as_of_date`, unbounded config | `pending` | Phase 5.2 | Deferred; untouched in Phase 5.0. |
-| `FC-012` | `MEDIUM` | Knowledge base content vs metadata drift (rescinded SEC Form N-Q, `8%` neutral debt rule) | `pending` | Human Review / 5.2 | No knowledge document edits/approvals in Phase 5.0. |
-| `FC-013` | `MEDIUM` | Frontend outbound history retains orphaned user messages from failed/truncated turns | `pending` | Phase 5.2 | Deferred; untouched in Phase 5.0. |
-| `FC-014` | `MEDIUM` | Incomplete XML tag escaping in `context_builder.py` & standalone retriever year binding | `pending` | Phase 5.2 | Deferred; untouched in Phase 5.0. |
+| `FC-007` | `HIGH` | Frontend transitive `postcss@8.4.31` High CVEs via `next@15.5.29` | `pending` | Phase 5.3 | Scheduled for Phase 5.3 security & dependency remediation. |
+| `FC-008` | `MEDIUM` | False-positive citation rejection on `[ITR1]`, `[FY2026]`, `[U.S. investors]`, `[S&P 500]` | `resolved` | **Phase 5.2** | Resolved offline with active-prefix citation parsing & backend/frontend parity tests. |
+| `FC-009` | `MEDIUM` | `COMBINED` private state access, dropped config, Part-2 call after 429, dead code | `resolved` | **Phase 5.2** | Resolved offline (`with_limits()`, dead code removed, 429/quota short-circuit with 0-inference local evidence fallback). |
+| `FC-010` | `MEDIUM` | Production `tracemalloc.start()`/`stop()` without `try...finally` in `indexing.py` | `pending` | Phase 5.3 | Scheduled for Phase 5.3 security/reliability hardening. |
+| `FC-011` | `MEDIUM` | Feature-flag mismatch, `APP_ENV` blocklist vs allowlist, frozen `as_of_date`, unbounded config | `pending` | Phase 5.3 | Scheduled for Phase 5.3 security/config hardening. |
+| `FC-012` | `MEDIUM` | Knowledge base content vs metadata drift (rescinded SEC Form N-Q, `8%` neutral debt rule) | `pending` | Human Review | All `20` knowledge docs remain `pending_human_review` (no automatic approvals). |
+| `FC-013` | `MEDIUM` | Frontend outbound history retains orphaned user messages from failed/truncated turns | `resolved` | **Phase 5.2** | Resolved offline (paired exchange filtering in `conversation.ts` + defensive consecutive-user stripping in `ChatService`). |
+| `FC-014` | `MEDIUM` | Incomplete XML tag escaping in `context_builder.py` & standalone retriever year binding | `resolved` | **Phase 5.2** | Resolved offline (JSON-escaped `<user_question>`, complete overhead budgeting, standalone historical-year binding). |
 | `FC-015` | `MEDIUM` | Sub-cent monetary display paradoxes & raw scientific notation (`1E+3`) | `resolved` | **Phase 5.1A** | Resolved in Milestone 5.1A (minor-unit precision validation `0`/`2`/`3` dp + fixed-point serialization eliminating `1E+3`). |
 | `FC-016` | `MEDIUM` | Per-process request ceiling not multi-worker safe & dropped `Retry-After` on HTTP 429 | `pending` | Phase 5.2 / 6 | Deferred; untouched in Phase 5.0. |
 | `FC-017` | `LOW` | Frontend UX, focus ring a11y, fetch timeouts, `Date.now()` keys, memoization, `*italic*` | `pending` | Phase 5.3 / UI | Deferred; untouched in Phase 5.0. |
