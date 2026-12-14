@@ -258,6 +258,15 @@ export default function ChatInterface(): React.JSX.Element {
         containsHistoricalEvidence: Boolean(
           backendResponse.contains_historical_evidence
         ),
+        sourcesHumanApproved: Boolean(backendResponse.sources_human_approved),
+        groundingVerificationStatus:
+          backendResponse.grounding_verification_status ?? null,
+        groundingVerificationIssues:
+          backendResponse.grounding_verification_issues ?? [],
+        calculatorVerificationStatus:
+          backendResponse.calculator_verification_status ?? null,
+        calculatorVerificationIssues:
+          backendResponse.calculator_verification_issues ?? [],
         approvedForProductionUse: Boolean(
           backendResponse.approved_for_production_use
         ),
@@ -667,6 +676,9 @@ export default function ChatInterface(): React.JSX.Element {
                       isEvidenceOnlyFallback={isEvidenceOnlyFallback}
                       citationValidationStatus={
                         messageItem.citationValidationStatus ?? null
+                      }
+                      groundingVerificationStatus={
+                        messageItem.groundingVerificationStatus ?? null
                       }
                     />
                   )}

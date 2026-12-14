@@ -37,6 +37,7 @@ interface KnowledgeSourcesProps {
   containsHistoricalEvidence?: boolean;
   isEvidenceOnlyFallback?: boolean;
   citationValidationStatus?: string | null;
+  groundingVerificationStatus?: string | null;
 }
 
 interface SourceCitationCardProps {
@@ -147,6 +148,7 @@ export default function KnowledgeSources({
   containsHistoricalEvidence = false,
   isEvidenceOnlyFallback = false,
   citationValidationStatus = null,
+  groundingVerificationStatus = null,
 }: KnowledgeSourcesProps): React.JSX.Element | null {
   const { citedSources, additionalRetrievedSources } =
     partitionKnowledgeSources(knowledgeCitations, retrievedEvidenceSources);
@@ -198,8 +200,8 @@ export default function KnowledgeSources({
           }
         >
           {isPreview
-            ? "Development Preview · Unreviewed"
-            : "Strict Governance · Human-Approved"}
+            ? "Development Preview · Unreviewed Sources"
+            : "Strict Source Governance · Human-Approved Sources"}
         </span>
       </div>
 
@@ -260,11 +262,16 @@ export default function KnowledgeSources({
         Source links are resolved exclusively from validated backend catalog
         metadata
         {citationValidationStatus
-          ? ` (citation check: ${citationValidationStatus})`
+          ? ` (citations: ${citationValidationStatus}`
           : ""}
-        . Valid source identifiers confirm which retrieved excerpts were
-        referenced and do not independently verify factual accuracy, semantic
-        entailment, or current legal validity.
+        {groundingVerificationStatus
+          ? `${citationValidationStatus ? ", " : " ("}runtime check: ${groundingVerificationStatus})`
+          : citationValidationStatus
+            ? ")"
+            : ""}
+        . Source governance reflects document approval only; conservative
+        runtime checks do not independently certify complete factual accuracy,
+        semantic entailment, or current legal validity.
       </p>
     </section>
   );

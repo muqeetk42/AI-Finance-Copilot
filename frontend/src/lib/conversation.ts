@@ -40,11 +40,29 @@ export function parsePositiveIntConfig(
 }
 
 /**
+ * Return true when an assistant message represents a failed, errored, or truncated
+ * exchange whose entire user+assistant pair must be excluded from future context.
+ */
+function isIneligibleAssistantTurn(message: ConversationMessage): boolean {
+  return (
+    message.wasTruncated === true ||
+    message.explanationStatus === "failed" ||
+    message.orchestrationStatus === "failed" ||
+    message.orchestrationStatus === "retrieval_error"
+  );
+}
+
+/**
  * Prepare a bounded, chronological prior-history payload for `POST /chat`.
  *
- * Excludes truncated/incomplete assistant turns, enforces both turn-count and
- * total character budgets by dropping oldest turns first, and prevents duplicating
- * the latest user message.
+ * Phase 5.2 (FC-013) Conversation Reliability:
+ * - Groups messages into user-assistant exchanges and excludes BOTH sides of any
+ *   failed, truncated, or retrieval-errored exchange so orphaned user messages
+ *   (e.g., stale loan amounts, currencies, or failed prompts) never pollute future turns.
+ * - Drops any dangling/unpaired orphaned user turn with no completed assistant reply.
+ * - Preserves completed exchanges, valid follow-ups, corrections, and clarification turns.
+ * - Enforces both turn-count and total character budgets (dropping oldest complete turns
+ *   first) and prevents duplicating the latest user message.
  */
 export function buildContextHistoryPayload(
   existingMessages: readonly ConversationMessage[],
@@ -57,33 +75,62 @@ export function buildContextHistoryPayload(
     return [];
   }
 
-  // Step 1: Retain only completed, non-empty `user` and `assistant` messages.
-  // Incomplete (truncated) or failed turns are intentionally excluded from history.
+  const cleanedLatestUserMessage = latestUserMessage.trim();
+
+  // Step 1: Pair user prompts with their subsequent assistant replies so failed,
+  // truncated, or abandoned exchanges are excluded atomically (never leaving an
+  // orphaned user message behind in outbound history).
   const eligibleMessages: ConversationHistoryItem[] = [];
-  for (const message of existingMessages) {
+  let pendingUser: ConversationHistoryItem | null = null;
+
+  for (let idx = 0; idx < existingMessages.length; idx += 1) {
+    const message = existingMessages[idx];
     if (message.senderRole !== "user" && message.senderRole !== "assistant") {
       continue;
     }
-    if (
-      message.wasTruncated === true ||
-      message.explanationStatus === "failed" ||
-      message.orchestrationStatus === "failed" ||
-      message.orchestrationStatus === "retrieval_error"
-    ) {
-      continue;
-    }
+
     const cleanedContent = message.content.trim();
     if (!cleanedContent) {
+      if (message.senderRole === "assistant") {
+        // Blank assistant reply invalidates its paired user message as well.
+        pendingUser = null;
+      }
       continue;
     }
+
+    if (message.senderRole === "user") {
+      // If a previous user message had no completed assistant reply, drop it as orphaned
+      // rather than leaking stale amounts/currencies into unrelated later turns.
+      pendingUser = {
+        role: "user",
+        content: cleanedContent,
+      };
+      continue;
+    }
+
+    // Assistant message: if failed, truncated, or errored, discard BOTH the assistant
+    // reply AND its preceding paired user prompt cleanly.
+    if (isIneligibleAssistantTurn(message)) {
+      pendingUser = null;
+      continue;
+    }
+
+    // Completed assistant turn (including clarifications & deterministic fallbacks):
+    // commit the paired user prompt (if any) followed by this assistant reply.
+    if (pendingUser !== null) {
+      eligibleMessages.push(pendingUser);
+      pendingUser = null;
+    }
     eligibleMessages.push({
-      role: message.senderRole,
+      role: "assistant",
       content: cleanedContent,
     });
   }
 
-  // Step 2: Avoid duplicating the latest user prompt if it appears at the tail.
-  const cleanedLatestUserMessage = latestUserMessage.trim();
+  // Note: any trailing `pendingUser` without a completed assistant reply is intentionally
+  // omitted (covers both latest-message deduplication and abandoned/in-flight prompts).
+
+  // Step 2: Extra safeguard against duplicating the latest user prompt at the tail.
   while (
     eligibleMessages.length > 0 &&
     eligibleMessages[eligibleMessages.length - 1].role === "user" &&

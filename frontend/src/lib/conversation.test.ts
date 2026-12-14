@@ -47,9 +47,9 @@ test("buildContextHistoryPayload preserves chronological order and excludes late
   ]);
 });
 
-test("buildContextHistoryPayload excludes incomplete truncated assistant responses", () => {
+test("buildContextHistoryPayload excludes BOTH truncated assistant reply and its paired user prompt (FC-013)", () => {
   const messages: ConversationMessage[] = [
-    makeMessage("1", "user", "Explain index funds."),
+    makeMessage("1", "user", "Explain index funds for my $200,000 portfolio."),
     makeMessage("2", "assistant", "Partial cut-off reply...", true),
     makeMessage("3", "user", "What about emergency funds?"),
     makeMessage("4", "assistant", "Complete emergency fund reply.", false),
@@ -63,7 +63,6 @@ test("buildContextHistoryPayload excludes incomplete truncated assistant respons
   );
 
   assert.deepEqual(history, [
-    { role: "user", content: "Explain index funds." },
     { role: "user", content: "What about emergency funds?" },
     { role: "assistant", content: "Complete emergency fund reply." },
   ]);
@@ -108,11 +107,11 @@ test("shouldCommitAsyncResponse rejects stale in-flight replies after New Chat r
   assert.equal(shouldCommitAsyncResponse(inFlightSessionId, activeSessionId), false);
 });
 
-test("buildContextHistoryPayload excludes failed calculation turns from outbound history", () => {
+test("buildContextHistoryPayload excludes failed exchange pair so orphaned user prompts never leak (FC-013)", () => {
   const messages: ConversationMessage[] = [
     makeMessage("1", "user", "My loan is $15,000."),
     makeMessage("2", "assistant", "Monthly payment is $470.05."),
-    makeMessage("3", "user", "Run broken calculation."),
+    makeMessage("3", "user", "Run broken calculation for €999,999 loan."),
     {
       ...makeMessage("4", "assistant", "Calculation failed."),
       orchestrationStatus: "failed",
@@ -130,20 +129,21 @@ test("buildContextHistoryPayload excludes failed calculation turns from outbound
   assert.deepEqual(history, [
     { role: "user", content: "My loan is $15,000." },
     { role: "assistant", content: "Monthly payment is $470.05." },
-    { role: "user", content: "Run broken calculation." },
   ]);
 });
 
-test("buildContextHistoryPayload excludes retrieval_error turns while retaining clarification turns", () => {
+test("buildContextHistoryPayload drops abandoned/unpaired user prompts while retaining clarifications and corrections (FC-013)", () => {
   const messages: ConversationMessage[] = [
-    makeMessage("1", "user", "What are the capital gains tax thresholds?"),
+    makeMessage("1", "user", "Abandoned loan prompt for INR 50 lakh"),
+    makeMessage("2", "user", "What are the capital gains tax thresholds?"),
     {
-      ...makeMessage("2", "assistant", "Clarification Needed: please specify country and tax year."),
+      ...makeMessage("3", "assistant", "Clarification Needed: please specify country and tax year."),
       orchestrationStatus: "clarification_required",
       explanationStatus: "clarification_required",
     },
+    makeMessage("4", "user", "United States, Tax Year 2025"),
     {
-      ...makeMessage("3", "assistant", "Knowledge catalog failed validation."),
+      ...makeMessage("5", "assistant", "Knowledge catalog failed validation."),
       orchestrationStatus: "retrieval_error",
       explanationStatus: "failed",
     },

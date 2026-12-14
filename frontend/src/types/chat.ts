@@ -218,6 +218,11 @@ export interface ChatResponsePayload {
   knowledge_notices?: string[];
   contains_unreviewed_preview_evidence?: boolean;
   contains_historical_evidence?: boolean;
+  sources_human_approved?: boolean;
+  grounding_verification_status?: string | null;
+  grounding_verification_issues?: string[];
+  calculator_verification_status?: string | null;
+  calculator_verification_issues?: string[];
   approved_for_production_use?: boolean;
   missing_information_fields?: string[];
   clarification_reason?: string | null;
@@ -279,6 +284,11 @@ export interface ConversationMessage {
   knowledgeNotices?: string[];
   containsUnreviewedPreviewEvidence?: boolean;
   containsHistoricalEvidence?: boolean;
+  sourcesHumanApproved?: boolean;
+  groundingVerificationStatus?: string | null;
+  groundingVerificationIssues?: string[];
+  calculatorVerificationStatus?: string | null;
+  calculatorVerificationIssues?: string[];
   approvedForProductionUse?: boolean;
   missingInformationFields?: string[];
   clarificationReason?: string | null;

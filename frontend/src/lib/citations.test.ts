@@ -84,6 +84,27 @@ test("parseSafeRichTextSegments highlights only backend-recognized citation IDs 
   assert.ok(plainJoined.includes("<script>alert(1)</script>"));
 });
 
+test("parseSafeRichTextSegments preserves legitimate financial brackets while highlighting only recognized [S#] IDs (FC-008)", () => {
+  const input =
+    "Forms like [ITR1], periods like [FY2026], groups like [U.S. investors], and indices like [S&P 500] remain plain text alongside [S1, S2] and fabricated [S99].";
+  const segments = parseSafeRichTextSegments(input, ["S1", "S2"]);
+
+  const citationTokens = segments
+    .filter((s) => s.kind === "citation")
+    .map((s) => s.sourceId);
+  const plainJoined = segments
+    .filter((s) => s.kind === "text")
+    .map((s) => s.text)
+    .join("");
+
+  assert.deepEqual(citationTokens, ["S1", "S2"]);
+  assert.ok(plainJoined.includes("[ITR1]"));
+  assert.ok(plainJoined.includes("[FY2026]"));
+  assert.ok(plainJoined.includes("[U.S. investors]"));
+  assert.ok(plainJoined.includes("[S&P 500]"));
+  assert.ok(plainJoined.includes("[S99]"));
+});
+
 test("partitionKnowledgeSources separates cited sources from additional uncited retrieved sources cleanly", () => {
   const s1 = buildCitationFixture({ source_id: "S1", is_cited: true, citation_count_in_answer: 2 });
   const s2 = buildCitationFixture({
