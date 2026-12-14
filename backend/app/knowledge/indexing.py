@@ -65,6 +65,7 @@ def compute_catalog_fingerprint(
             doc.metadata.publisher,
             doc.metadata.canonical_source_url,
             tuple(doc.metadata.topics),
+            tuple(doc.metadata.source_references),
             tuple(doc.metadata.metadata_review_flags),
         )
         for doc in documents
@@ -192,50 +193,72 @@ class LocalBM25Index:
         *,
         chunking_config: ChunkingConfig | None = None,
         bm25_config: BM25Config | None = None,
+        enable_memory_profiling: bool = False,
     ) -> "LocalBM25Index":
-        """Chunk all valid documents in `catalog` and construct a fresh in-memory BM25 index."""
+        """Chunk all valid documents in `catalog` and construct a fresh in-memory BM25 index.
+
+        Production Safety (FC-010):
+        - Global `tracemalloc` profiling is OFF by default so production index builds
+          never mutate interpreter-wide allocator hooks or degrade runtime latency.
+        - When `enable_memory_profiling=True` is explicitly requested (e.g. offline
+          benchmarks), `tracemalloc` state is strictly restored inside `try...finally`
+          even if an exception occurs during chunking or indexing.
+        """
         active_chunk_cfg = chunking_config or ChunkingConfig()
         active_bm25_cfg = bm25_config or BM25Config()
         docs = catalog.get_all_documents()
 
-        # Measure incremental RAM and wall-clock construction latency cleanly.
-        tracemalloc_was_running = tracemalloc.is_tracing()
-        if not tracemalloc_was_running:
-            tracemalloc.start()
-        mem_before, _ = tracemalloc.get_traced_memory()
+        started_tracemalloc_here = False
+        mem_before = 0
+        mem_final = 0
         start_time = time.perf_counter()
 
-        chunks, dedup_skipped = chunk_documents(docs, config=active_chunk_cfg)
-        fingerprint = compute_catalog_fingerprint(
-            docs,
-            chunking_config=active_chunk_cfg,
-            bm25_config=active_bm25_cfg,
-        )
-        total_source_bytes = sum(d.size_bytes for d in docs)
+        try:
+            if enable_memory_profiling:
+                if not tracemalloc.is_tracing():
+                    tracemalloc.start()
+                    started_tracemalloc_here = True
+                mem_before, _ = tracemalloc.get_traced_memory()
 
-        # Build index internals inside timing window.
-        elapsed_so_far_ms = (time.perf_counter() - start_time) * 1000.0
-        mem_after_chunk, _ = tracemalloc.get_traced_memory()
-        instance = cls(
-            chunks=chunks,
-            source_document_count=len(docs),
-            source_total_bytes=total_source_bytes,
-            deduplicated_chunks_skipped=dedup_skipped,
-            chunking_config=active_chunk_cfg,
-            bm25_config=active_bm25_cfg,
-            index_fingerprint_sha256=fingerprint,
-            build_time_ms=elapsed_so_far_ms,
-            measured_tracemalloc_delta_bytes=max(0, mem_after_chunk - mem_before),
-        )
-        total_build_ms = (time.perf_counter() - start_time) * 1000.0
-        mem_final, _ = tracemalloc.get_traced_memory()
-        if not tracemalloc_was_running:
-            tracemalloc.stop()
+            chunks, dedup_skipped = chunk_documents(docs, config=active_chunk_cfg)
+            fingerprint = compute_catalog_fingerprint(
+                docs,
+                chunking_config=active_chunk_cfg,
+                bm25_config=active_bm25_cfg,
+            )
+            total_source_bytes = sum(d.size_bytes for d in docs)
 
-        # Refresh final metrics including posting-table build latency and RAM delta.
+            # Build index internals inside timing window.
+            elapsed_so_far_ms = (time.perf_counter() - start_time) * 1000.0
+            mem_after_chunk = (
+                tracemalloc.get_traced_memory()[0] if enable_memory_profiling else 0
+            )
+            instance = cls(
+                chunks=chunks,
+                source_document_count=len(docs),
+                source_total_bytes=total_source_bytes,
+                deduplicated_chunks_skipped=dedup_skipped,
+                chunking_config=active_chunk_cfg,
+                bm25_config=active_bm25_cfg,
+                index_fingerprint_sha256=fingerprint,
+                build_time_ms=elapsed_so_far_ms,
+                measured_tracemalloc_delta_bytes=(
+                    max(0, mem_after_chunk - mem_before)
+                    if enable_memory_profiling
+                    else 0
+                ),
+            )
+            total_build_ms = (time.perf_counter() - start_time) * 1000.0
+            if enable_memory_profiling:
+                mem_final, _ = tracemalloc.get_traced_memory()
+        finally:
+            if started_tracemalloc_here and tracemalloc.is_tracing():
+                tracemalloc.stop()
+
+        # Refresh final metrics including posting-table build latency and structural/profiled RAM.
         final_mem_bytes = max(
             instance._metrics.estimated_index_memory_bytes,
-            max(0, mem_final - mem_before),
+            max(0, mem_final - mem_before) if enable_memory_profiling else 0,
         )
         instance._metrics = instance._metrics.model_copy(
             update={

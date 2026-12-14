@@ -220,8 +220,24 @@ class BM25Config(KnowledgeBaseModel):
 
 def tokenize_for_bm25(raw_text: str) -> list[str]:
     """Normalize Unicode and extract deterministic financial tokens without dropping negations."""
-    # Step 1: NFKC Unicode normalization + lowercase fold.
-    normalized = unicodedata.normalize("NFKC", raw_text).lower()
+    # Step 1: NFKC Unicode normalization; preserve explicit U.S. jurisdiction markers BEFORE
+    # lowercase folding so 'US'/'U.S.'/'United States' are never conflated with the English
+    # pronoun 'us' and down-weighted to 0.05 (FC-020).
+    nfkc_text = unicodedata.normalize("NFKC", raw_text)
+    nfkc_text = re.sub(r"\bU\.S\.A\.?\b|\bU\.S\.(?=\s|[^A-Za-z]|$)", " usa ", nfkc_text)
+    nfkc_text = re.sub(r"\bUnited\s+States\b", " usa ", nfkc_text, flags=re.IGNORECASE)
+    nfkc_text = re.sub(r"\bUS\b", " usa ", nfkc_text)
+
+    normalized = nfkc_text.lower()
+    # Also promote lowercase 'us' in explicit financial/jurisdiction phrases ("us tax", "in the us").
+    normalized = re.sub(
+        r"\bus(?=\s+(?:tax|taxes|taxation|federal|income|capital|irs|sec|investor|investors|"
+        r"citizen|citizens|resident|residents|market|markets|etf|etfs|ira|401k|401\s*\(\s*k\s*\)|"
+        r"stock|stocks|bond|bonds|treasury|dollar|dollars|filing|bracket|brackets)\b)",
+        "usa",
+        normalized,
+    )
+    normalized = re.sub(r"\bin\s+the\s+us\b", "in the usa", normalized)
 
     # Step 2: Preserve high-value financial expressions before punctuation stripping.
     normalized = re.sub(r"\b401\s*\(\s*k\s*\)", "401k", normalized)
@@ -231,8 +247,13 @@ def tokenize_for_bm25(raw_text: str) -> list[str]:
     normalized = re.sub(r"\bu\s*/\s*s\b", "section", normalized)
     # Expand shorthand fiscal/assessment year ranges: "2026-27" -> "2026 2027".
     normalized = re.sub(r"\b(20\d{2})\s*[-/]\s*(\d{2})\b", r"\1 20\2", normalized)
-    # Remove thousands commas inside numerals (`50,000` -> `50000`, `48,350` -> `48350`).
-    normalized = re.sub(r"(?<=\d),(?=\d{3}\b)", "", normalized)
+    # Remove thousands commas inside both Western (`50,000`, `1,234,567`) and Indian
+    # (`1,00,000`, `12,50,000`, `1,25,00,000`) numeric groupings without merging 2-digit lists (FC-020).
+    normalized = re.sub(
+        r"(?<=\d),(?=(?:\d{2},)*\d{3}\b|\d{3}(?:,\d{3})*\b)",
+        "",
+        normalized,
+    )
     # Restore clean underscoreless `61a` token.
     normalized = normalized.replace("6_1a", "61a")
 

@@ -134,7 +134,9 @@ class KnowledgeCatalog:
         target_freshness = (
             FreshnessType(freshness_type) if isinstance(freshness_type, str) else freshness_type
         )
-        reference_date = as_of_date or self._validation_report.as_of_date
+        # Use the live current date per call unless an explicit historical/test `as_of_date`
+        # was supplied, preventing stale startup dates in long-running server processes (FC-011).
+        reference_date = as_of_date or date.today()
 
         matched: list[LoadedKnowledgeDocument] = []
         for doc in self._documents:

@@ -1,0 +1,14 @@
+# Reproducible development, testing, and security-audit dependencies (Phase 5.3).
+# Keep test and vulnerability-scanning tools outside runtime requirements.txt.
+
+-r requirements.txt
+
+# Automated test runner
+pytest==9.2.0
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+
+# Free offline/PyPI vulnerability auditing (install in dev/CI only)
+pip-audit>=2.9.0,<3.0.0

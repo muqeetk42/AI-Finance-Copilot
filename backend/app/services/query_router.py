@@ -39,6 +39,15 @@ from app.services.route_models import (
     RoutingBudget,
 )
 
+# Human-readable calculator names used in user-facing clarification messages (FC-019).
+_CALCULATOR_DISPLAY_NAMES: dict[str, str] = {
+    "calculate_compound_interest": "Compound Interest calculator",
+    "calculate_recurring_investment": "Recurring Investment / SIP calculator",
+    "calculate_loan_emi": "Loan EMI calculator",
+    "calculate_emergency_fund": "Emergency Fund calculator",
+    "calculate_savings_goal": "Savings Goal calculator",
+}
+
 # ------------------------------------------------------------------------------
 # Reusable Deterministic Detection Patterns (Zero Hardcoded Benchmark Answers)
 # ------------------------------------------------------------------------------
@@ -1005,16 +1014,20 @@ class FinancialQueryRouter:
                     detected_calcs, slot_source_text
                 )
                 if missing_slots:
+                    readable_calc_names = [
+                        _CALCULATOR_DISPLAY_NAMES.get(name, name.replace("_", " "))
+                        for name in detected_calcs
+                    ]
                     calc_label = (
-                        ", ".join(detected_calcs)
-                        if len(detected_calcs) > 1
-                        else f"'{primary_calc}'"
+                        ", ".join(readable_calc_names)
+                        if len(readable_calc_names) > 1
+                        else readable_calc_names[0]
                     )
                     return RouteDecision(
                         route=QueryRoute.CLARIFICATION_REQUIRED,
                         reason_code="missing_calculator_parameters",
                         explanation=(
-                            f"Calculation requires additional inputs for {calc_label} "
+                            f"Calculation requires additional inputs for the {calc_label} "
                             "so values are never invented."
                         ),
                         required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],

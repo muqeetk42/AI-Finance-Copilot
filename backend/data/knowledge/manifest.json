@@ -111,6 +111,10 @@
         "compound_interest",
         "rule_of_72",
         "time_value_of_money"
+      ],
+      "metadata_review_flags": [
+        "Lines 9-16 contain a classroom 'Suggested student activities' pizza-slice exercise ($2/day = $730/year) that can retrieve alongside Rule of 72; human reviewer should decide whether to retain verbatim or trim classroom prompts (recomputing SHA-256 only if edited).",
+        "Uses '$' and 'dime' under jurisdiction_neutral and omits explicit Rule-of-72 approximation-error bounds at extreme rates; human reviewer should confirm neutral acceptability before approval."
       ]
     },
     {
@@ -150,6 +154,10 @@
         "high_interest_debt",
         "credit_cards",
         "debt_repayment"
+      ],
+      "metadata_review_flags": [
+        "Line 17 recommends paying down 'any other high-interest debt (about 8% or above), which does not offer any tax advantages'; the 8% threshold (U.S.-calibrated, whereas secured Indian loans often carry 8%-10% nominal rates) and interest tax-deductibility rules are jurisdiction-sensitive. Human reviewer should reclassify jurisdiction to 'us' or add an explicit regional caveat before approval.",
+        "Line 3 cites credit card rates 'as much as 18% or more' with publication_date='unknown'; human reviewer should note that modern credit-card APRs frequently exceed 20%-42%."
       ]
     },
     {
@@ -280,6 +288,9 @@
         "active_vs_passive",
         "mutual_fund_vs_etf",
         "tracking_error"
+      ],
+      "metadata_review_flags": [
+        "Line 34 references quarterly portfolio holdings disclosure in SEC Form N-Q, which the SEC rescinded effective May 1, 2020 under Investment Company Reporting Modernization rules (Release Nos. 33-10231 / IC-32314) and replaced with Form N-PORT; human reviewer should note this outdated form reference or revise the excerpt (updating SHA-256) before approval."
       ]
     },
     {
@@ -319,6 +330,10 @@
         "rebalancing",
         "time_horizon",
         "risk_tolerance"
+      ],
+      "metadata_review_flags": [
+        "Manifest known_limitations states diversification and asset allocation 'do not guarantee profit or protect against market loss', but that explicit sentence does not appear verbatim in lines 1-39 of the stored Markdown body; human reviewer should ensure grounded answers include explicit loss caveats.",
+        "Lines 27 and 37 use U.S. regulatory vocabulary ('target date fund', 'investment adviser', 'investment companies'); human reviewer should confirm jurisdiction_neutral acceptability before approval."
       ]
     },
     {

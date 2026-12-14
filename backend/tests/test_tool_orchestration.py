@@ -1105,7 +1105,10 @@ def test_unexpected_second_round_tool_calls_are_blocked_and_preserve_results() -
     assert result.deterministic_summary is not None
     assert "15,000.00" in result.deterministic_summary
     assert result.error is not None
-    assert result.error.code == "unexpected_second_round_tool_calls"
+    # Phase 5.3 (FC-021): GroqLLMProvider now blocks unexpected Round-2 tool calls at the
+    # provider boundary when tool_choice="none" (`unexpected_tool_calls_disabled`), before they
+    # can even reach the orchestrator's `unexpected_second_round_tool_calls` defense-in-depth guard.
+    assert result.error.code == "unexpected_tool_calls_disabled"
 
 
 def test_max_inference_requests_one_stops_before_round_2_and_attaches_deterministic_summary() -> None:

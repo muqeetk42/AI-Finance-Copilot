@@ -119,7 +119,7 @@ def _format_compound_interest(
     """Deterministic summary for `calculate_compound_interest`."""
     data = execution.result or {}
     lines: list[str] = [
-        "Deterministic Calculator Summary — Compound Interest (calculate_compound_interest)",
+        "Deterministic Calculator Summary — Compound Interest",
         "Currency: " + (currency_label.strip() if currency_label and currency_label.strip() else "Not specified (currency-agnostic values)"),
         "Inputs:",
         f"- Initial principal: {_format_money(data.get('initial_principal'), currency_label)}",
@@ -143,7 +143,7 @@ def _format_recurring_investment(
     """Deterministic summary for `calculate_recurring_investment`."""
     data = execution.result or {}
     lines: list[str] = [
-        "Deterministic Calculator Summary — Recurring Investment / SIP (calculate_recurring_investment)",
+        "Deterministic Calculator Summary — Recurring Investment / SIP",
         "Currency: " + (currency_label.strip() if currency_label and currency_label.strip() else "Not specified (currency-agnostic values)"),
         "Inputs:",
         f"- Initial investment: {_format_money(data.get('initial_investment'), currency_label)}",
@@ -169,7 +169,7 @@ def _format_loan_emi(
     """Deterministic summary for `calculate_loan_emi`."""
     data = execution.result or {}
     lines: list[str] = [
-        "Deterministic Calculator Summary — Loan EMI (calculate_loan_emi)",
+        "Deterministic Calculator Summary — Loan EMI",
         "Currency: " + (currency_label.strip() if currency_label and currency_label.strip() else "Not specified (currency-agnostic values)"),
         "Inputs:",
         f"- Loan principal: {_format_money(data.get('loan_principal'), currency_label)}",
@@ -206,7 +206,7 @@ def _format_emergency_fund(
     )
 
     lines: list[str] = [
-        "Deterministic Calculator Summary — Emergency Fund (calculate_emergency_fund)",
+        "Deterministic Calculator Summary — Emergency Fund",
         "Currency: " + (currency_label.strip() if currency_label and currency_label.strip() else "Not specified (currency-agnostic values)"),
         "Inputs:",
         f"- Essential monthly expenses: {_format_money(data.get('essential_monthly_expenses'), currency_label)}",
@@ -249,7 +249,7 @@ def _format_savings_goal(
     )
     minor_unit_label = "1" if minor_decimals == 0 else ("0." + "0" * (minor_decimals - 1) + "1")
     lines: list[str] = [
-        "Deterministic Calculator Summary — Savings Goal (calculate_savings_goal)",
+        "Deterministic Calculator Summary — Savings Goal",
         "Currency: " + (currency_label.strip() if currency_label and currency_label.strip() else "Not specified (currency-agnostic values)"),
         "Inputs:",
         f"- Target amount: {_format_money(data.get('target_amount'), currency_label)}",

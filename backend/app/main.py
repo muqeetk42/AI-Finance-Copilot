@@ -7,6 +7,7 @@ OpenAPI contract, and translates validation/provider errors into clean JSON.
 
 from contextlib import asynccontextmanager
 import logging
+import math
 from typing import AsyncIterator
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -66,13 +67,14 @@ def create_application(
     # Also attach immediately so direct ASGI/TestClient calls without lifespan context still resolve.
     fastapi_app.state.chat_service = active_chat_service
 
-    # Enable CORS for trusted local Next.js origins.
+    # Enable CORS for trusted local Next.js origins, exposing Retry-After for 429 guidance (FC-016).
     fastapi_app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.allowed_cors_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Accept"],
+        expose_headers=["Retry-After"],
     )
 
     @fastapi_app.exception_handler(LLMProviderError)
@@ -80,14 +82,34 @@ def create_application(
         _request: Request,
         provider_error: LLMProviderError,
     ) -> JSONResponse:
-        """Return sanitized JSON errors for all upstream AI and configuration failures."""
+        """Return sanitized JSON errors for all upstream AI and configuration failures.
+
+        Preserves standard RFC integer `Retry-After` headers on HTTP 429 responses when
+        upstream rate-limit metadata supplies retry or quota-reset timing (FC-016).
+        """
         error_payload = ErrorResponse(
             error=provider_error.error_title,
             detail=provider_error.public_message,
         )
+        headers: dict[str, str] = {}
+        if provider_error.http_status_code == 429 and provider_error.rate_limit_info is not None:
+            rl = provider_error.rate_limit_info
+            wait_seconds: float | None = None
+            for candidate in (
+                rl.retry_after_seconds,
+                rl.reset_requests_seconds,
+                rl.reset_tokens_seconds,
+            ):
+                if candidate is not None and math.isfinite(candidate) and candidate > 0:
+                    wait_seconds = candidate
+                    break
+            if wait_seconds is not None:
+                headers["Retry-After"] = str(max(1, math.ceil(wait_seconds)))
+
         return JSONResponse(
             status_code=provider_error.http_status_code,
             content=error_payload.model_dump(),
+            headers=headers or None,
         )
 
     @fastapi_app.exception_handler(RequestValidationError)

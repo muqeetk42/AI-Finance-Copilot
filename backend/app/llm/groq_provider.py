@@ -58,8 +58,9 @@ ALLOWED_HISTORY_ROLES: frozenset[str] = ALLOWED_CLIENT_HISTORY_ROLES
 # Supported Groq native tool_choice strings for local function calling.
 ALLOWED_TOOL_CHOICE_MODES: frozenset[str] = frozenset({"auto", "none", "required"})
 
-# Matches Go-style duration tokens emitted by Groq reset headers (e.g. "7.66s", "2m59.56s", "500ms").
-_DURATION_TOKEN_PATTERN = re.compile(r"(\d+(?:\.\d+)?)(h|m(?!s)|ms|s)")
+# Strict full-string Go-style duration validation supporting days/hours/minutes/seconds/ms (FC-021).
+_DURATION_TOKEN_PATTERN = re.compile(r"(\d+(?:\.\d+)?)(d|h|m(?!s)|ms|s)")
+_FULL_DURATION_PATTERN = re.compile(r"^(?:(?:\d+(?:\.\d+)?)(?:d|h|m(?!s)|ms|s))+$")
 
 
 def _read_attr_or_key(container: Any, field_name: str, default: Any = None) -> Any:
@@ -86,8 +87,9 @@ def _parse_optional_non_negative_int(raw_value: Any) -> int | None:
 def parse_groq_duration_seconds(raw_duration: Any) -> float | None:
     """Convert Groq reset/retry header strings into non-negative seconds.
 
-    Handles both numeric seconds (`"12"`, `"7.5"`) and Go-style composite
-    durations (`"7.66s"`, `"2m59.56s"`, `"500ms"`, `"1h2m3s"`).
+    Handles both finite plain numeric seconds (`"12"`, `"7.5"`) and strict full-string
+    composite durations (`"7.66s"`, `"2m59.56s"`, `"500ms"`, `"1h2m3s"`, `"1d2h"`),
+    rejecting malformed strings with stray prefixes or suffixes (e.g. `"abc10s"`, `"10sxyz"`).
     """
     if raw_duration is None:
         return None
@@ -96,19 +98,21 @@ def parse_groq_duration_seconds(raw_duration: Any) -> float | None:
         return None
 
     # Plain numeric seconds (e.g., standard HTTP `retry-after: 15`).
-    try:
+    if re.fullmatch(r"\d+(?:\.\d+)?", text):
         plain_seconds = float(text)
-        return round(plain_seconds, 3) if plain_seconds >= 0 else None
-    except ValueError:
-        pass
+        return round(plain_seconds, 3)
 
-    # Composite Go-style duration tokens (e.g., "2m59.56s" or "7.66s").
+    # Composite Go-style duration tokens — must match the ENTIRE string cleanly (FC-021).
+    if not _FULL_DURATION_PATTERN.fullmatch(text):
+        return None
+
     matches = _DURATION_TOKEN_PATTERN.findall(text)
     if not matches:
         return None
 
     total_seconds = 0.0
     unit_multipliers = {
+        "d": 86400.0,
         "h": 3600.0,
         "m": 60.0,
         "s": 1.0,
@@ -611,6 +615,21 @@ class GroqLLMProvider(BaseLLMProvider):
         raw_content = _read_attr_or_key(raw_message, "content", None) if raw_message else None
         visible_content = raw_content.strip() if isinstance(raw_content, str) else ""
 
+        raw_tool_calls = (
+            _read_attr_or_key(raw_message, "tool_calls", None)
+            if raw_message is not None
+            else None
+        )
+        if not allow_tool_calls and raw_tool_calls:
+            logger.warning(
+                "Groq returned unexpected tool_calls while tool execution was disabled (finish_reason=%s).",
+                finish_reason,
+            )
+            raise LLMToolCallError(
+                "The AI provider emitted unexpected tool calls when tool execution was disabled.",
+                error_code="unexpected_tool_calls_disabled",
+            )
+
         extracted_tool_calls: tuple[LLMToolCall, ...] = (
             self._extract_validated_tool_calls(raw_message)
             if allow_tool_calls and raw_message is not None
@@ -712,7 +731,7 @@ class GroqLLMProvider(BaseLLMProvider):
 
         return await self._execute_groq_completion(
             request_kwargs=request_kwargs,
-            allow_tool_calls=True,
+            allow_tool_calls=bool(tools) and tool_choice != "none",
         )
 
     async def close(self) -> None:

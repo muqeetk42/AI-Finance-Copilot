@@ -16,6 +16,7 @@ Design principles (Phase 4.5):
 - Never silently falls back from Groq to mock.
 """
 
+import asyncio
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
 import logging
@@ -53,6 +54,7 @@ from app.llm.base import (
     LLMNetworkError,
     LLMProviderError,
     LLMRateLimitError,
+    LLMRateLimitInfo,
     LLMTimeoutError,
     LLMToolCallError,
     LLMUnexpectedError,
@@ -216,14 +218,36 @@ def _grounded_rate_limit_to_api(
     )
 
 
-def _raise_provider_error_by_code(code: str, message: str) -> None:
+def _snapshot_to_llm_rate_limit_info(
+    snapshot: RateLimitSnapshot | GroundedRateLimitSnapshot | None,
+) -> LLMRateLimitInfo | None:
+    """Convert an orchestration or grounded rate-limit snapshot back to LLMRateLimitInfo (FC-016)."""
+    if snapshot is None:
+        return None
+    return LLMRateLimitInfo(
+        limit_requests=snapshot.limit_requests,
+        remaining_requests=snapshot.remaining_requests,
+        limit_tokens=snapshot.limit_tokens,
+        remaining_tokens=snapshot.remaining_tokens,
+        reset_requests_seconds=snapshot.reset_requests_seconds,
+        reset_tokens_seconds=snapshot.reset_tokens_seconds,
+        retry_after_seconds=snapshot.retry_after_seconds,
+    )
+
+
+def _raise_provider_error_by_code(
+    code: str,
+    message: str,
+    *,
+    rate_limit_info: LLMRateLimitInfo | None = None,
+) -> None:
     """Re-raise sanitized upstream provider errors with exact HTTP 429/502/503/504 status mapping."""
     if code == "authentication_error":
         raise LLMAuthenticationError(message)
     if code == "configuration_error":
         raise LLMConfigurationError(message)
     if code == "rate_limit_exceeded":
-        raise LLMRateLimitError(message)
+        raise LLMRateLimitError(message, rate_limit_info=rate_limit_info)
     if code == "request_timeout":
         raise LLMTimeoutError(message)
     if code == "network_error":
@@ -237,6 +261,7 @@ def _raise_provider_error_by_code(code: str, message: str) -> None:
         "provider_schema_rejected",
         "provider_tool_use_failed",
         "malformed_tool_call_response",
+        "unexpected_tool_calls_disabled",
     }:
         raise LLMToolCallError(message, error_code=code)
     raise LLMUnexpectedError(message)
@@ -244,9 +269,15 @@ def _raise_provider_error_by_code(code: str, message: str) -> None:
 
 def _raise_provider_error_from_round_1_failure(
     error_detail: OrchestrationErrorDetail,
+    *,
+    rate_limit_snapshot: RateLimitSnapshot | None = None,
 ) -> None:
     """Re-raise sanitized Round-1 upstream provider errors with exact HTTP status mapping."""
-    _raise_provider_error_by_code(error_detail.code, error_detail.message)
+    _raise_provider_error_by_code(
+        error_detail.code,
+        error_detail.message,
+        rate_limit_info=_snapshot_to_llm_rate_limit_info(rate_limit_snapshot),
+    )
 
 
 # Provider error codes eligible for HTTP 429/502/503/504 propagation when no deterministic fallback exists.
@@ -302,6 +333,7 @@ class ChatService:
         self._tool_orchestrator: FinancialToolOrchestrator | None = None
         self._grounded_service: GroundedAnswerService | None = None
         self._query_service: FinancialQueryService | None = None
+        self._knowledge_init_lock: asyncio.Lock | None = None
 
     def _get_or_create_provider(self) -> BaseLLMProvider:
         """Return the active provider, creating it strictly from config if not yet built."""
@@ -332,7 +364,6 @@ class ChatService:
         if self._knowledge_init_attempted:
             return None
 
-        self._knowledge_init_attempted = True
         try:
             catalog = KnowledgeCatalog.from_directory(
                 self._knowledge_data_dir,
@@ -352,10 +383,29 @@ class ChatService:
                 "(checksum, manifest, or schema error) and is temporarily unavailable."
             )
             return None
+        finally:
+            self._knowledge_init_attempted = True
+
+    async def _ensure_knowledge_retriever_loaded_async(self) -> None:
+        """Load the local knowledge catalog on a worker thread once without blocking FastAPI (FC-022).
+
+        Concurrent requests must wait on `_knowledge_init_lock` whenever initialization is in
+        flight so no caller observes a partially initialized state before `to_thread` finishes.
+        """
+        if not self._settings.effective_knowledge_retrieval_enabled:
+            return
+        if self._knowledge_retriever is not None:
+            return
+        if self._knowledge_init_lock is None:
+            self._knowledge_init_lock = asyncio.Lock()
+        async with self._knowledge_init_lock:
+            if self._knowledge_retriever is not None or self._knowledge_init_attempted:
+                return
+            await asyncio.to_thread(self._get_or_create_knowledge_retriever)
 
     def _get_or_create_grounded_service(self) -> GroundedAnswerService | None:
         """Lazily initialize `GroundedAnswerService` sharing the active provider (no duplicate clients)."""
-        if not self._settings.enable_knowledge_retrieval:
+        if not self._settings.effective_knowledge_retrieval_enabled:
             return None
         if self._grounded_service is not None:
             return self._grounded_service
@@ -494,7 +544,7 @@ class ChatService:
             model=active_model,
             financial_tools_enabled=self._settings.enable_financial_tools,
             intelligent_routing_enabled=self._settings.enable_intelligent_routing,
-            knowledge_retrieval_enabled=self._settings.enable_knowledge_retrieval,
+            knowledge_retrieval_enabled=self._settings.effective_knowledge_retrieval_enabled,
             knowledge_retrieval_policy=policy_literal,
         )
 
@@ -503,6 +553,7 @@ class ChatService:
         *,
         orchestration: ToolOrchestrationResult,
         context_messages_used: int,
+        user_message: str = "",
     ) -> ChatResponse:
         """Translate `ToolOrchestrationResult` into backward-compatible `ChatResponse`."""
         successful_items = [
@@ -522,7 +573,10 @@ class ChatService:
             and orchestration.error.stage == "round_1_inference"
             and orchestration.error.code != "truncated_tool_call_response"
         ):
-            _raise_provider_error_from_round_1_failure(orchestration.error)
+            _raise_provider_error_from_round_1_failure(
+                orchestration.error,
+                rate_limit_snapshot=orchestration.rate_limit_info,
+            )
 
         explanation_status: ExplanationStatus
         explanation_source: ExplanationSource
@@ -594,6 +648,27 @@ class ChatService:
                     "were not replaced with unverified arithmetic."
                 )
 
+        # Legacy Path-A safety parity (FC-011): ensure direct no-tool replies never bypass
+        # guaranteed-return or essential near-term speculation safety verification.
+        if (
+            orchestration.status == OrchestrationStatus.COMPLETED_DIRECT
+            and not successful_items
+            and not orchestration.is_mock
+            and reply_text
+        ):
+            is_safe, safety_code, safe_replacement = check_direct_response_safety(
+                user_message,
+                reply_text,
+            )
+            if not is_safe and safe_replacement is not None:
+                reply_text = safe_replacement
+                explanation_status = "deterministic_fallback"
+                explanation_source = "deterministic_router"
+                explanation_notice = (
+                    f"Direct AI response failed safety verification ({safety_code}); "
+                    "replaced with a conservative educational notice."
+                )
+
         return ChatResponse(
             reply=reply_text,
             is_mock=orchestration.is_mock,
@@ -652,6 +727,9 @@ class ChatService:
             _raise_provider_error_by_code(
                 routed.error_code,
                 routed.error_message or "Upstream AI service error.",
+                rate_limit_info=_snapshot_to_llm_rate_limit_info(
+                    routed.direct_llm_rate_limit_info
+                ),
             )
 
         calc_res = routed.calculator_result
@@ -665,7 +743,10 @@ class ChatService:
             and calc_res.error.stage == "round_1_inference"
             and calc_res.error.code != "truncated_tool_call_response"
         ):
-            _raise_provider_error_from_round_1_failure(calc_res.error)
+            _raise_provider_error_from_round_1_failure(
+                calc_res.error,
+                rate_limit_snapshot=calc_res.rate_limit_info,
+            )
 
         # 2. Extract deterministic calculator items strictly separate from knowledge evidence.
         successful_calcs = (
@@ -975,12 +1056,12 @@ class ChatService:
                 explanation_source = "none"
                 explanation_notice = routed.error_message
 
-        # Merge governance notices cleanly (plus production preview block notice if triggered).
+        # Merge governance notices cleanly (plus non-dev preview block notice if triggered).
         merged_notices = list(routed.governance_notices)
         if self._settings.preview_policy_blocked_in_production:
             merged_notices.append(
                 "PRODUCTION_PREVIEW_BLOCKED: KNOWLEDGE_RETRIEVAL_POLICY='development_preview' "
-                "was ignored in production environment; enforced 'strict' policy."
+                "was ignored outside permitted local development/test environments; enforced 'strict' policy."
             )
 
         return ChatResponse(
@@ -1058,6 +1139,7 @@ class ChatService:
 
         # Path 0 (Phase 4.5 Opt-In): Deterministic Query Routing + Tools + Grounded Local RAG.
         if self._settings.enable_intelligent_routing:
+            await self._ensure_knowledge_retriever_loaded_async()
             query_service = self._get_or_create_query_service()
             active_policy = (
                 RetrievalPolicy.DEVELOPMENT_PREVIEW
@@ -1105,6 +1187,7 @@ class ChatService:
             chat_response = self._map_orchestration_to_chat_response(
                 orchestration=orchestration_result,
                 context_messages_used=len(prepared_history),
+                user_message=user_message,
             )
 
             logger.info(

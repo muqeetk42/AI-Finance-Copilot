@@ -3,7 +3,7 @@
   "info": {
     "title": "Finance Copilot API",
     "description": "Phase 4.5 backend API for Finance Copilot. Combines stateless multi-turn conversation context, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, optional deterministic financial query routing, and metadata-first local BM25 RAG with backend-validated citations and strict governance policies.",
-    "version": "0.4.5"
+    "version": "0.5.3"
   },
   "paths": {
     "/health": {
