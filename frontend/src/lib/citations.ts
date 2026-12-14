@@ -16,7 +16,7 @@ import type { ChatKnowledgeCitationPayload } from "../types/chat";
 /** Token emitted by the XSS-safe inline bold + citation parser. */
 export type SafeRichSegment =
   | { kind: "text"; text: string }
-  | { kind: "bold"; text: string }
+  | { kind: "bold"; text: string; children?: SafeRichSegment[] }
   | { kind: "citation"; sourceId: string; rawToken: string };
 
 /** Local balanced `**bold**` splitter keeping `citations.ts` free of runtime cross-file imports. */
@@ -216,7 +216,20 @@ export function parseSafeRichTextSegments(
 
   for (const segment of boldSegments) {
     if (segment.isBold) {
-      output.push({ kind: "bold", text: segment.text });
+      // Preserve recognized `[S#]` citation chips inside `**bold**` spans (FC-018).
+      const innerSegments = tokenizeRecognizedCitations(segment.text, idSet);
+      const hasInlineCitation = innerSegments.some(
+        (child) => child.kind === "citation"
+      );
+      if (hasInlineCitation) {
+        output.push({
+          kind: "bold",
+          text: segment.text,
+          children: innerSegments,
+        });
+      } else {
+        output.push({ kind: "bold", text: segment.text });
+      }
     } else {
       output.push(...tokenizeRecognizedCitations(segment.text, idSet));
     }

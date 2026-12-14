@@ -30,6 +30,27 @@ export default function SafeFormattedText({
     <>
       {segments.map((segment, index) => {
         if (segment.kind === "bold") {
+          if (segment.children && segment.children.length > 0) {
+            return (
+              <strong key={index}>
+                {segment.children.map((child, childIndex) =>
+                  child.kind === "citation" ? (
+                    <span
+                      key={childIndex}
+                      className={styles.inlineCitationChip}
+                      title={`Backend-assigned source reference ${child.sourceId}`}
+                    >
+                      {child.rawToken}
+                    </span>
+                  ) : (
+                    <React.Fragment key={childIndex}>
+                      {child.text}
+                    </React.Fragment>
+                  )
+                )}
+              </strong>
+            );
+          }
           return <strong key={index}>{segment.text}</strong>;
         }
         if (segment.kind === "citation") {

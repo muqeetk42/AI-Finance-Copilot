@@ -30,6 +30,7 @@ import {
   parsePositiveIntConfig,
   shouldCommitAsyncResponse,
 } from "@/lib/conversation";
+import { formatCalculatorDisplayName } from "@/lib/formatting";
 import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
 import styles from "./ChatInterface.module.css";
 
@@ -78,6 +79,12 @@ export default function ChatInterface(): React.JSX.Element {
   // Monotonically increasing session counter preventing stale in-flight replies
   // from leaking into a freshly reset conversation after clicking "New Chat".
   const conversationSessionIdRef = useRef<number>(0);
+
+  // Monotonically increasing per-message sequence preventing same-millisecond key collisions (FC-017).
+  const messageSequenceRef = useRef<number>(0);
+
+  // Synchronous submission lock preventing duplicate POST /chat calls before React re-renders (FC-017).
+  const isSubmittingRef = useRef<boolean>(false);
 
   // Holds the AbortController for the currently active `POST /chat` request.
   const activeAbortControllerRef = useRef<AbortController | null>(null);
@@ -150,6 +157,7 @@ export default function ChatInterface(): React.JSX.Element {
    */
   function handleNewChat(): void {
     conversationSessionIdRef.current += 1;
+    isSubmittingRef.current = false;
 
     if (activeAbortControllerRef.current) {
       activeAbortControllerRef.current.abort();
@@ -172,9 +180,10 @@ export default function ChatInterface(): React.JSX.Element {
     formEvent.preventDefault();
 
     const trimmedInput = draftMessage.trim();
-    if (!trimmedInput || isSendingMessage) {
+    if (!trimmedInput || isSendingMessage || isSubmittingRef.current) {
       return;
     }
+    isSubmittingRef.current = true;
 
     // Build chronological prior context BEFORE appending the current prompt so
     // the latest user message is never duplicated inside `history`.
@@ -190,7 +199,8 @@ export default function ChatInterface(): React.JSX.Element {
     const requestAbortController = new AbortController();
     activeAbortControllerRef.current = requestAbortController;
 
-    const outgoingUserMessageId = `user-${Date.now()}`;
+    messageSequenceRef.current += 1;
+    const outgoingUserMessageId = `user-${requestSessionId}-${messageSequenceRef.current}`;
     const outgoingUserMessage: ConversationMessage = {
       id: outgoingUserMessageId,
       senderRole: "user",
@@ -222,8 +232,9 @@ export default function ChatInterface(): React.JSX.Element {
         return;
       }
 
+      messageSequenceRef.current += 1;
       const incomingAssistantMessage: ConversationMessage = {
-        id: `assistant-${Date.now()}`,
+        id: `assistant-${requestSessionId}-${messageSequenceRef.current}`,
         senderRole: "assistant",
         content: backendResponse.reply,
         isMockResponse: backendResponse.is_mock,
@@ -329,6 +340,7 @@ export default function ChatInterface(): React.JSX.Element {
           conversationSessionIdRef.current
         )
       ) {
+        isSubmittingRef.current = false;
         setIsSendingMessage(false);
       }
     }
@@ -548,7 +560,9 @@ export default function ChatInterface(): React.JSX.Element {
                       <ul className={styles.toolFailureList}>
                         {failedToolCalls.map((failedItem) => (
                           <li key={failedItem.tool_call_id}>
-                            <strong>{failedItem.tool_name}:</strong>{" "}
+                            <strong>
+                              {formatCalculatorDisplayName(failedItem.tool_name)}:
+                            </strong>{" "}
                             {failedItem.error?.message ||
                               "Calculation could not be completed."}
                           </li>

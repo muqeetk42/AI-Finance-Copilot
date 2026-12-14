@@ -7,11 +7,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  formatCalculatorDisplayName,
   formatExactDecimal,
   formatExactPercent,
   formatMonetaryAmount,
   normalizeFixedPointString,
-  parseSafeInlineBoldSegments,
   resolveBackendCalculationCurrency,
   resolveUnambiguousCurrency,
 } from "./formatting.ts";
@@ -90,30 +90,28 @@ test("formatMonetaryAmount renders currency-neutral values cleanly when currency
   assert.equal(formatMonetaryAmount("-250.00", "$"), "-$250.00");
 });
 
-test("parseSafeInlineBoldSegments resolves balanced bold safely without interpreting HTML", () => {
-  assert.deepEqual(
-    parseSafeInlineBoldSegments("Future value is **$20,698.26** after 60 months."),
-    [
-      { text: "Future value is ", isBold: false },
-      { text: "$20,698.26", isBold: true },
-      { text: " after 60 months.", isBold: false },
-    ]
+test("formatCalculatorDisplayName maps internal tool IDs to clean user-facing labels (FC-019)", () => {
+  assert.equal(
+    formatCalculatorDisplayName("calculate_compound_interest"),
+    "Compound Interest Calculator"
   );
-
-  // Unmatched bold markers remain literal text
-  assert.deepEqual(
-    parseSafeInlineBoldSegments("Keep **unmatched marker safe."),
-    [{ text: "Keep **unmatched marker safe.", isBold: false }]
+  assert.equal(
+    formatCalculatorDisplayName("calculate_recurring_investment"),
+    "Recurring Investment / SIP Calculator"
   );
-
-  // Untrusted HTML/script tags stay plain text tokens (React escapes them natively)
-  const xssSegments = parseSafeInlineBoldSegments(
-    "**<script>alert('xss')</script>** and <img src=x onerror=alert(1)>"
+  assert.equal(
+    formatCalculatorDisplayName("calculate_loan_emi"),
+    "Loan EMI Calculator"
   );
-  assert.deepEqual(xssSegments, [
-    { text: "<script>alert('xss')</script>", isBold: true },
-    { text: " and <img src=x onerror=alert(1)>", isBold: false },
-  ]);
+  assert.equal(
+    formatCalculatorDisplayName("calculate_emergency_fund"),
+    "Emergency Fund Calculator"
+  );
+  assert.equal(
+    formatCalculatorDisplayName("calculate_savings_goal"),
+    "Savings Goal Calculator"
+  );
+  assert.equal(formatCalculatorDisplayName(""), "Financial Calculator");
 });
 
 test("resolveBackendCalculationCurrency renders INR, USD, CAD, 0dp JPY/KRW, 3dp KWD/BHD, ambiguous and neutral cleanly", () => {

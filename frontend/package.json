@@ -6,11 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/conversation.test.ts src/lib/formatting.test.ts src/lib/citations.test.ts"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "node --experimental-strip-types --test src/lib/conversation.test.ts src/lib/formatting.test.ts src/lib/citations.test.ts src/lib/chatLifecycle.test.ts"
   },
   "dependencies": {
-    "next": "^15.2.0",
+    "next": "^16.5.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

@@ -1,22 +1,38 @@
 /**
  * Pure, framework-free Decimal formatting, unambiguous currency resolution, and
- * XSS-safe inline bold text tokenization for Finance Copilot (Phase 3.4B).
+ * human-readable calculator display helpers for Finance Copilot (Phase 5.3).
  *
  * Design Guarantees:
  * - Never converts monetary strings through JavaScript `Number` or `parseFloat`,
  *   preventing IEEE-754 floating-point precision loss on large or exact decimals.
  * - Never assumes USD, INR, EUR, or any currency when none is clearly stated or
  *   when multiple conflicting currencies appear.
- * - Parses balanced `**bold**` spans into plain React text tokens without ever
- *   interpreting HTML or using `dangerouslySetInnerHTML`.
  */
 
-import type { CurrencyContextPayload } from "@/types/chat";
+import type { CurrencyContextPayload } from "../types/chat";
 
-/** Canonical token produced by the safe inline bold parser. */
-export interface SafeTextSegment {
-  text: string;
-  isBold: boolean;
+/** Human-readable labels for registered backend calculator tool identifiers (FC-019). */
+const CALCULATOR_DISPLAY_NAMES: Record<string, string> = {
+  calculate_compound_interest: "Compound Interest Calculator",
+  calculate_recurring_investment: "Recurring Investment / SIP Calculator",
+  calculate_loan_emi: "Loan EMI Calculator",
+  calculate_emergency_fund: "Emergency Fund Calculator",
+  calculate_savings_goal: "Savings Goal Calculator",
+};
+
+/** Translate an internal backend calculator name into a clean user-facing label (FC-019). */
+export function formatCalculatorDisplayName(toolName: string): string {
+  const cleaned = (toolName || "").trim();
+  if (!cleaned) {
+    return "Financial Calculator";
+  }
+  return (
+    CALCULATOR_DISPLAY_NAMES[cleaned] ??
+    cleaned
+      .replace(/^calculate_/, "")
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
+  );
 }
 
 /** Normalized display info derived strictly from backend-resolved CurrencyContext. */
@@ -267,49 +283,4 @@ export function formatMonetaryAmount(
     return `${cleanedCurrency}${formattedNumber}`;
   }
   return `${cleanedCurrency} ${formattedNumber}`;
-}
-
-/**
- * Safely parse balanced `**bold**` markers into plain-text React segments without
- * interpreting HTML tags or requiring `dangerouslySetInnerHTML`.
- *
- * Any unmatched `**` sequences or HTML tags (such as `<script>`) remain literal
- * plain text that React escapes automatically.
- */
-export function parseSafeInlineBoldSegments(
-  rawText: string
-): SafeTextSegment[] {
-  if (!rawText) {
-    return [];
-  }
-
-  const segments: SafeTextSegment[] = [];
-  // Match non-empty balanced `**...**` spans on the same line (no nested asterisks).
-  const boldPattern = /\*\*([^*\r\n]+?)\*\*/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null = boldPattern.exec(rawText);
-
-  while (match !== null) {
-    if (match.index > lastIndex) {
-      segments.push({
-        text: rawText.slice(lastIndex, match.index),
-        isBold: false,
-      });
-    }
-    segments.push({
-      text: match[1],
-      isBold: true,
-    });
-    lastIndex = match.index + match[0].length;
-    match = boldPattern.exec(rawText);
-  }
-
-  if (lastIndex < rawText.length) {
-    segments.push({
-      text: rawText.slice(lastIndex),
-      isBold: false,
-    });
-  }
-
-  return segments;
 }

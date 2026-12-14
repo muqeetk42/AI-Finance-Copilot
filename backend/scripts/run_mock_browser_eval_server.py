@@ -32,6 +32,8 @@ from app.llm.base import (
     BaseLLMProvider,
     LLMGenerationResult,
     LLMMessage,
+    LLMRateLimitError,
+    LLMRateLimitInfo,
     LLMTokenUsage,
     LLMToolCall,
     LLMToolConversationMessage,
@@ -66,6 +68,13 @@ class BrowserEvalMockProvider(BaseLLMProvider):
         conversation_history: Sequence[LLMMessage] = (),
     ) -> LLMGenerationResult:
         lowered = user_message.lower()
+
+        # Simulate upstream HTTP 429 with Retry-After header for browser error-banner verification.
+        if "rate_limit_demo" in lowered:
+            raise LLMRateLimitError(
+                "The AI service rate limit has been reached. Please wait a moment and try again.",
+                rate_limit_info=LLMRateLimitInfo(retry_after_seconds=12.0),
+            )
 
         # Deliberate delay to test mid-flight New Chat AbortController / stale-response guard.
         if "delayed_stale_test" in lowered:
@@ -111,13 +120,13 @@ class BrowserEvalMockProvider(BaseLLMProvider):
                 token_usage=LLMTokenUsage(input_tokens=260, completion_tokens=60, total_tokens=320),
             )
 
-        # Diversification preview grounded reply with [S1] and [S2] inline chips.
+        # Diversification preview grounded reply with [S1] inside **bold** matching supplied S1.
         if "<untrusted_reference_evidence" in user_message:
             return LLMGenerationResult(
                 content=(
-                    "**Diversification** spreads money across asset classes and industry sectors "
-                    "to reduce single-holding risk [S1]. However, narrowly focused funds may not "
-                    "deliver broad diversification, so investors should review top holdings [S2]."
+                    "**Diversification spreads money across asset classes [S1]** and industry sectors "
+                    "to reduce single-holding risk [S1]. Narrowly focused funds concentrating on one "
+                    "sector may not provide broad diversification [S1]."
                 ),
                 model_id=self.model_id,
                 provider=self.provider_name,

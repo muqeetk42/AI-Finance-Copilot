@@ -143,3 +143,27 @@ test("formatJurisdictionLabel and formatReviewStatusBadge render honest governan
     isUnreviewed: true,
   });
 });
+
+test("parseSafeRichTextSegments preserves inline [S#] citation chips inside **bold** spans without interpreting HTML (FC-018)", () => {
+  const segments = parseSafeRichTextSegments(
+    "**Diversification reduces concentration risk [S1, S2]** and **unrecognized [S99]** with **<script>x</script>**.",
+    ["S1", "S2"]
+  );
+
+  const firstBold = segments[0];
+  assert.equal(firstBold.kind, "bold");
+  if (firstBold.kind === "bold") {
+    assert.ok(Array.isArray(firstBold.children));
+    const citedInsideBold = (firstBold.children ?? [])
+      .filter((child) => child.kind === "citation")
+      .map((child) => child.sourceId);
+    assert.deepEqual(citedInsideBold, ["S1", "S2"]);
+  }
+
+  // Unrecognized [S99] and HTML tags inside bold stay harmless literal bold text (no children chips).
+  const boldTexts = segments
+    .filter((seg) => seg.kind === "bold")
+    .map((seg) => seg.text);
+  assert.ok(boldTexts.includes("unrecognized [S99]"));
+  assert.ok(boldTexts.includes("<script>x</script>"));
+});
