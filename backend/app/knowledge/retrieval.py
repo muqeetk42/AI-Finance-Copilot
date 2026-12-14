@@ -102,11 +102,39 @@ YEAR_SENSITIVE_TAX_RULE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:how\s+much\s+(?:income\s+|capital\s+gains?\s+)?tax)\b", re.IGNORECASE),
 )
 
-# Detects whether the query text itself explicitly mentions a tax/assessment/financial year.
-EXPLICIT_YEAR_IN_QUERY_PATTERN = re.compile(
-    r"\b(?:(?:ay|fy)\s*20\d{2}\s*[-/]\s*\d{2,4}|tax\s+year\s+20\d{2}|20[12]\d)\b",
+# Detects whether the query text itself explicitly mentions a tax/assessment/financial year
+# (currency-safe so '$2025' or '₹2025' is NEVER treated as a tax year).
+_AY_FY_EXPLICIT_YEAR_PATTERN = re.compile(r"\b((?:ay|fy)\s*20\d{2}\s*[-/]\s*\d{2,4})\b", re.IGNORECASE)
+_TAX_YEAR_EXPLICIT_PATTERN = re.compile(r"\b(tax\s+year\s+20\d{2})\b", re.IGNORECASE)
+_BARE_YEAR_PATTERN = re.compile(r"\b(20[12]\d)\b")
+_CURRENCY_BEFORE_YEAR_PATTERN = re.compile(
+    r"(?:[\$₹€£¥₩]|(?:usd|inr|cad|aud|eur|gbp|jpy|cny|rmb|krw|kwd|bhd|rs\.?|kd|bd))\s*$",
     re.IGNORECASE,
 )
+_CURRENCY_AFTER_YEAR_PATTERN = re.compile(
+    r"^\s*(?:dollars?|rupees?|euros?|pounds?|yen|yuan|won|dinars?|"
+    r"usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd|k\b|lakhs?|crores?|millions?|billions?)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_explicit_year_from_query(query: str) -> str | None:
+    """Extract an explicitly stated tax/assessment/financial year from standalone query text."""
+    ay_match = _AY_FY_EXPLICIT_YEAR_PATTERN.search(query)
+    if ay_match:
+        return re.sub(r"\s+", " ", ay_match.group(1).strip()).upper()
+    ty_match = _TAX_YEAR_EXPLICIT_PATTERN.search(query)
+    if ty_match:
+        return re.sub(r"\s+", " ", ty_match.group(1).strip()).title()
+    for bare in _BARE_YEAR_PATTERN.finditer(query):
+        prefix_slice = query[max(0, bare.start() - 12) : bare.start()]
+        suffix_slice = query[bare.end() : min(len(query), bare.end() + 18)]
+        if _CURRENCY_BEFORE_YEAR_PATTERN.search(prefix_slice):
+            continue
+        if _CURRENCY_AFTER_YEAR_PATTERN.search(suffix_slice):
+            continue
+        return f"Tax Year {bare.group(1)}"
+    return None
 
 
 def _detect_unsupported_jurisdiction_in_query(query: str) -> str | None:
@@ -363,6 +391,11 @@ class LocalKnowledgeRetriever:
 
         # Guardrail 4: Clarification required on statutory tax queries missing jurisdiction or year.
         # Currency symbols ('$' or '₹') are NEVER used to infer jurisdiction or residency.
+        # Phase 5.2 (FC-014): When a standalone caller omits `requested_tax_or_financial_year`
+        # but the query text explicitly names a tax/assessment year (e.g. '2025' or 'AY 2026-27'),
+        # bind that year into `active_filters` so historical-year applicability matching works
+        # consistently in standalone retrieval as well as routed chat.
+        query_explicit_year = _extract_explicit_year_from_query(cleaned_query)
         if _is_jurisdiction_specific_tax_query(cleaned_query):
             missing_fields: list[str] = []
             if active_filters.jurisdiction is None:
@@ -370,7 +403,7 @@ class LocalKnowledgeRetriever:
             if (
                 _is_year_sensitive_tax_rule_query(cleaned_query)
                 and active_filters.requested_tax_or_financial_year is None
-                and not EXPLICIT_YEAR_IN_QUERY_PATTERN.search(cleaned_query)
+                and query_explicit_year is None
             ):
                 missing_fields.append("tax_or_financial_year")
 
@@ -398,6 +431,14 @@ class LocalKnowledgeRetriever:
                         + " and ".join(reason_parts)
                         + "."
                     ),
+                )
+
+            if (
+                active_filters.requested_tax_or_financial_year is None
+                and query_explicit_year is not None
+            ):
+                active_filters = active_filters.model_copy(
+                    update={"requested_tax_or_financial_year": query_explicit_year}
                 )
 
         # Step 2: Metadata-first pre-filtering strictly BEFORE BM25 scoring.

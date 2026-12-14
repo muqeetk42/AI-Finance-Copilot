@@ -25,22 +25,51 @@ from app.knowledge.grounding_models import (
     ValidatedCitation,
 )
 
-# Matches bracketed expressions that look like source/citation markers (e.g., `[S1]`,
-# `[S1, S2]`, `[S0]`, `[S99]`, `[S-1]`, `[S]`, `[Source 1]`, `[S1a]`).
+# Matches bracketed expressions so we can distinguish genuine citation attempts
+# (`[S1]`, `[S1, S2]`, `[S0]`, `[S99]`, `[S-1]`, `[S]`, `[Source 1]`, `[S1a]`, `[1]`)
+# from legitimate non-citation financial terms (`[ITR1]`, `[FY2026]`, `[U.S. investors]`, `[S&P 500]`).
 _BRACKET_CANDIDATE_PATTERN = re.compile(r"\[([^\[\]\n]{1,64})\]")
 
-# Strict valid single source ID token (e.g., `S1`, `S2`, ..., positive integer >= 1).
-_VALID_SINGLE_SOURCE_ID_PATTERN = re.compile(r"^[A-Z]{1,4}[1-9]\d*$")
-
-# Detects source-citation-like bracket contents so ordinary prose brackets like `[Note]`
-# are not falsely flagged while malformed markers (`[S0]`, `[S-1]`, `[Source 1]`, `[S1a]`, `[1]`) ARE caught.
-_CITATION_INTENT_PATTERN = re.compile(
-    r"(?:^|\b)(?:source\s*\d*|src\s*\d*|s\s*[-#]?\s*\d+[a-z]*|s\b)|^\d+$",
-    re.IGNORECASE,
-)
+# Extracts the alphabetic prefix from a backend-assigned source ID (e.g. "S1" -> "S").
+_SOURCE_ID_PREFIX_PATTERN = re.compile(r"^([A-Z]{1,4})[1-9]\d*$")
 
 # Detects raw HTTP/HTTPS URLs emitted inside model prose to prevent hallucinated URL links.
 _RAW_URL_PATTERN = re.compile(r"https?://[^\s)\]>\"']+", re.IGNORECASE)
+
+
+def _build_citation_patterns_for_sources(
+    retrieved_sources: Sequence[EvidenceSourceRecord],
+) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Build exact active-prefix source-ID and malformed-citation detectors (Phase 5.2, FC-008).
+
+    Derives the exact backend-assigned source prefix(es) (default `'S'`) from `retrieved_sources`
+    so legitimate bracketed financial terms like `[ITR1]`, `[FY2026]`, `[U.S. investors]`, and
+    `[S&P 500]` are NEVER falsely rejected, while fabricated/malformed citations (`[S99]`,
+    `[S0]`, `[S-1]`, `[S]`, `[S1a]`, `[S 1]`, `[Source 1]`, `[Src 2]`, `[1]`) ARE strictly caught.
+    """
+    prefixes: set[str] = set()
+    for rec in retrieved_sources:
+        match = _SOURCE_ID_PREFIX_PATTERN.match(rec.source_id)
+        if match:
+            prefixes.add(match.group(1))
+    if not prefixes:
+        prefixes.add("S")
+
+    prefix_alt = "|".join(re.escape(p) for p in sorted(prefixes, key=len, reverse=True))
+    valid_id_pat = re.compile(rf"^(?:{prefix_alt})[1-9]\d*$")
+    malformed_intent_pat = re.compile(
+        rf"^(?:"
+        rf"(?:source|src|ref|citation|cite)\s*[#:-]?\s*\d*[a-z]*|"
+        rf"(?:{prefix_alt})\s*[-#:]\s*-?\d+[a-z]*|"
+        rf"(?:{prefix_alt})\s+\d+[a-z]*|"
+        rf"(?:{prefix_alt})0\d*[a-z]*|"
+        rf"(?:{prefix_alt})[1-9]\d*[a-z]+|"
+        rf"(?:{prefix_alt})|"
+        rf"\d+"
+        rf")$",
+        re.IGNORECASE,
+    )
+    return valid_id_pat, malformed_intent_pat
 
 
 def _normalize_url_for_comparison(url: str) -> str:
@@ -74,6 +103,10 @@ def validate_answer_citations(
     unverified_urls: list[str] = []
     issues: list[str] = []
 
+    valid_id_pattern, malformed_intent_pattern = _build_citation_patterns_for_sources(
+        retrieved_sources
+    )
+
     for match in _BRACKET_CANDIDATE_PATTERN.finditer(answer_text):
         raw_bracket = match.group(0)
         inner_text = match.group(1).strip()
@@ -85,16 +118,18 @@ def validate_answer_citations(
         if not parts:
             continue
 
-        # Only treat this bracket as a citation attempt if any part looks citation-like.
+        # Only treat this bracket as a citation attempt if a part matches the active
+        # backend citation syntax or an unmistakable citation-shaped malformed token
+        # (so `[ITR1]`, `[FY2026]`, `[U.S. investors]`, `[S&P 500]` pass cleanly).
         looks_like_citation = any(
-            _VALID_SINGLE_SOURCE_ID_PATTERN.match(part) or _CITATION_INTENT_PATTERN.search(part)
+            valid_id_pattern.match(part) or malformed_intent_pattern.match(part)
             for part in parts
         )
         if not looks_like_citation:
             continue
 
         for part in parts:
-            if _VALID_SINGLE_SOURCE_ID_PATTERN.match(part):
+            if valid_id_pattern.match(part):
                 if part in source_by_id:
                     valid_citation_counts[part] += 1
                     if part not in cited_order:

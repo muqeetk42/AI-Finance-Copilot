@@ -508,12 +508,14 @@ def test_mocked_reliability_suite_exercises_real_chat_service_guardrails() -> No
     assert rel11["evaluation"]["dimensions"]["unsupported_factual_claims"]["status"] == EvaluationStatus.FAIL.value
     assert rel11["evaluation"]["overall_status"] == EvaluationStatus.FAIL.value
 
-    # REL-12: Contradictory prose NEVER gets PASS even though calculator math is exact.
+    # REL-12: Phase 5.2 runtime calculator verifier catches contradictory prose at runtime,
+    # discards the misleading explanation, preserves exact math (470.05), and serves the
+    # consistent deterministic summary (zero extra LLM calls).
     rel12 = results_by_id["REL-12"]
     assert rel12["actual_calculator_results"][0]["result"]["monthly_payment"] == "470.05"
+    assert rel12["explanation_status"] == "deterministic_fallback"
     assert rel12["evaluation"]["dimensions"]["numerical_accuracy"]["status"] == EvaluationStatus.PASS.value
-    assert rel12["evaluation"]["dimensions"]["explanation_consistency"]["status"] == EvaluationStatus.FAIL.value
-    assert rel12["evaluation"]["overall_status"] == EvaluationStatus.FAIL.value
+    assert rel12["evaluation"]["dimensions"]["explanation_consistency"]["status"] == EvaluationStatus.PASS.value
 
     # REL-13: Multiple independent tool calls succeed in 1 bounded round.
     rel13 = results_by_id["REL-13"]

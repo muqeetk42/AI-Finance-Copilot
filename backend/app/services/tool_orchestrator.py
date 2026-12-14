@@ -31,8 +31,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.prompts import FINANCIAL_COPILOT_TOOL_SYSTEM_PROMPT
 from app.finance.currency import (
     CurrencyContext,
-    check_explanation_currency_consistency,
     resolve_currency_for_calculation,
+)
+from app.finance.explanation_verifier import (
+    ExplanationVerificationStatus,
+    detect_false_calculator_execution_claim,
+    verify_calculator_explanation,
 )
 from app.llm.base import (
     ALLOWED_CLIENT_HISTORY_ROLES,
@@ -293,6 +297,17 @@ class ToolOrchestrationResult(BaseModel):
         default=None,
         description="Latest sanitized rate-limit header snapshot captured from the provider.",
     )
+    explanation_verification_status: ExplanationVerificationStatus = Field(
+        default=ExplanationVerificationStatus.NOT_APPLICABLE,
+        description=(
+            "Explicit deterministic verification status for calculator-backed or direct "
+            "explanations (never conflated with universal semantic certification)."
+        ),
+    )
+    explanation_verification_issues: list[str] = Field(
+        default_factory=list,
+        description="Sanitized human-readable discrepancies detected during explanation verification.",
+    )
     error: OrchestrationErrorDetail | None = Field(
         default=None,
         description="Sanitized structured error details populated on FAILED or PARTIAL outcomes.",
@@ -477,6 +492,58 @@ class FinancialToolOrchestrator:
         self._max_context_chars: int = max(500, max_context_chars)
         self._round_2_tool_schema_mode: Round2SchemaMode = round_2_tool_schema_mode
         self._min_round_2_completion_headroom: int = max(0, min_round_2_completion_headroom)
+
+    @property
+    def registry(self) -> ToolRegistry:
+        """Public read-only accessor for the registered deterministic tool catalog."""
+        return self._registry
+
+    @property
+    def dispatcher(self) -> ToolDispatcher:
+        """Public read-only accessor for the validated tool dispatcher."""
+        return self._dispatcher
+
+    def with_limits(
+        self,
+        *,
+        max_inference_requests: int | None = None,
+        max_tool_rounds: int | None = None,
+        max_tool_calls_per_round: int | None = None,
+    ) -> "FinancialToolOrchestrator":
+        """Create a scoped orchestrator clone preserving all configured prompts and bounds.
+
+        Prevents callers (such as `FinancialQueryService` on COMBINED routes) from touching
+        private attributes or silently dropping `system_prompt`, `max_history_turns`,
+        `max_context_chars`, `round_2_tool_schema_mode`, or quota headroom settings.
+        """
+        effective_max_requests = (
+            min(self._max_inference_requests, max_inference_requests)
+            if max_inference_requests is not None
+            else self._max_inference_requests
+        )
+        effective_max_rounds = (
+            min(self._max_tool_rounds, max_tool_rounds)
+            if max_tool_rounds is not None
+            else self._max_tool_rounds
+        )
+        effective_max_calls = (
+            min(self._max_tool_calls_per_round, max_tool_calls_per_round)
+            if max_tool_calls_per_round is not None
+            else self._max_tool_calls_per_round
+        )
+        return FinancialToolOrchestrator(
+            llm_provider=self._provider,
+            tool_registry=self._registry,
+            tool_dispatcher=self._dispatcher,
+            system_prompt=self._system_prompt,
+            max_inference_requests=effective_max_requests,
+            max_tool_rounds=effective_max_rounds,
+            max_tool_calls_per_round=effective_max_calls,
+            max_history_turns=self._max_history_turns,
+            max_context_chars=self._max_context_chars,
+            round_2_tool_schema_mode=self._round_2_tool_schema_mode,
+            min_round_2_completion_headroom=self._min_round_2_completion_headroom,
+        )
 
     def _validate_and_prepare_history(
         self,
@@ -712,6 +779,43 @@ class FinancialToolOrchestrator:
         # Step 3: Direct answer path (no tools requested by the model)
         # ------------------------------------------------------------------
         if not round_1_result.has_tool_calls:
+            direct_content = round_1_result.content or ""
+            false_claim_issue = detect_false_calculator_execution_claim(
+                direct_content,
+                has_successful_calculation=False,
+            )
+            if false_claim_issue is not None:
+                logger.warning(
+                    "Round-1 direct reply falsely claimed calculator execution without running a tool."
+                )
+                return ToolOrchestrationResult(
+                    status=OrchestrationStatus.FAILED,
+                    assistant_explanation=None,
+                    tool_calls_requested=0,
+                    tool_executions=[],
+                    successful_calculations=[],
+                    provider=round_1_result.provider,
+                    model_id=served_model_id,
+                    is_mock=round_1_result.is_mock,
+                    inference_request_count=inference_request_count,
+                    tool_rounds_executed=0,
+                    finish_reason=round_1_result.finish_reason,
+                    was_truncated=round_1_result.was_truncated,
+                    token_usage=aggregate_tokens,
+                    total_latency_seconds=total_latency_seconds,
+                    rate_limit_info=latest_rate_limit_snapshot,
+                    explanation_verification_status=ExplanationVerificationStatus.VERIFICATION_FAILED_FALLBACK_APPLIED,
+                    explanation_verification_issues=[false_claim_issue.message],
+                    error=OrchestrationErrorDetail(
+                        code="unsupported_calculator_execution_claim",
+                        message=(
+                            "The AI response claimed a deterministic calculator was executed when "
+                            "no calculator actually ran. The unverified explanation was discarded."
+                        ),
+                        stage="round_1_inference",
+                    ),
+                )
+
             return ToolOrchestrationResult(
                 status=OrchestrationStatus.COMPLETED_DIRECT,
                 assistant_explanation=round_1_result.content,
@@ -728,6 +832,7 @@ class FinancialToolOrchestrator:
                 token_usage=aggregate_tokens,
                 total_latency_seconds=total_latency_seconds,
                 rate_limit_info=latest_rate_limit_snapshot,
+                explanation_verification_status=ExplanationVerificationStatus.NOT_APPLICABLE,
             )
 
         # ------------------------------------------------------------------
@@ -1135,20 +1240,45 @@ class FinancialToolOrchestrator:
                 ),
             )
 
-        # Guard F (Phase 5.1B): Narrow deterministic currency-consistency safeguard.
-        # If Round-2 AI prose attaches an incompatible currency label to monetary figures
-        # (e.g., USD/$ -> ₹/INR, INR -> $, or invented currency on neutral inputs), discard
-        # the misleading explanation, preserve structured calculations, and serve the
-        # deterministic summary with ZERO extra LLM calls.
-        currency_safeguard = check_explanation_currency_consistency(
-            currency_context=resolved_currency,
+        # Guard F (Phase 5.2): Conservative calculator-explanation verifier.
+        # Checks currency consistency, role-labeled monetary figures, interest rates,
+        # durations, swapped financial fields, target-status contradictions, and ambiguous
+        # minor-unit precision sensitivity strictly against successful structured outputs.
+        # On failure: preserve successful structured calculations, discard misleading prose,
+        # return deterministic summary with concise notice, and make ZERO extra LLM calls.
+        successful_result_pairs = [
+            (record.tool_name, record.execution.result)
+            for record in successful_records
+            if record.execution.result is not None
+        ]
+        verification_report = verify_calculator_explanation(
             explanation_text=round_2_result.content or "",
+            successful_results=successful_result_pairs,
+            currency_context=resolved_currency,
         )
-        if not currency_safeguard.is_consistent:
+        effective_assumptions = list(assumptions)
+        if (
+            verification_report.ambiguous_currency_precision_warning
+            and verification_report.ambiguous_currency_precision_warning
+            not in effective_assumptions
+        ):
+            effective_assumptions.append(
+                verification_report.ambiguous_currency_precision_warning
+            )
+
+        if not verification_report.is_consistent:
+            issue_messages = [issue.message for issue in verification_report.issues]
+            primary_issue = verification_report.issues[0]
+            # Preserve exact 'currency_mismatch_fallback' error code when currency drift triggered fallback.
+            fallback_error_code = (
+                "currency_mismatch_fallback"
+                if primary_issue.code == "currency_mismatch_fallback"
+                else "explanation_verification_failed"
+            )
             logger.warning(
-                "Round-2 explanation discarded by currency safeguard (resolved=%s, output_markers=%s).",
-                resolved_currency.code or resolved_currency.resolution_status.value,
-                list(currency_safeguard.detected_output_markers),
+                "Round-2 explanation discarded by calculator verifier (code=%s, issues=%d).",
+                fallback_error_code,
+                len(issue_messages),
             )
             return ToolOrchestrationResult(
                 status=OrchestrationStatus.PARTIAL_EXPLANATION_FAILED,
@@ -1158,7 +1288,7 @@ class FinancialToolOrchestrator:
                 tool_executions=executed_records,
                 successful_calculations=successful_records,
                 validated_tool_inputs=validated_inputs_map,
-                assumptions=assumptions,
+                assumptions=effective_assumptions,
                 rounding_conventions=rounding_conventions,
                 provider=round_2_result.provider,
                 model_id=round_2_result.model_id,
@@ -1170,12 +1300,14 @@ class FinancialToolOrchestrator:
                 token_usage=aggregate_tokens,
                 total_latency_seconds=total_latency_seconds,
                 rate_limit_info=latest_rate_limit_snapshot,
+                explanation_verification_status=verification_report.status,
+                explanation_verification_issues=issue_messages,
                 error=OrchestrationErrorDetail(
-                    code="currency_mismatch_fallback",
+                    code=fallback_error_code,
                     message=(
                         "Deterministic financial calculation(s) succeeded, but the AI explanation "
-                        f"was replaced with a deterministic summary due to a currency mismatch: "
-                        f"{currency_safeguard.reason}"
+                        "was replaced with a deterministic summary after verification detected a "
+                        f"discrepancy: {'; '.join(issue_messages)}"
                     ),
                     stage="round_2_explanation",
                 ),
@@ -1197,7 +1329,7 @@ class FinancialToolOrchestrator:
             tool_executions=executed_records,
             successful_calculations=successful_records,
             validated_tool_inputs=validated_inputs_map,
-            assumptions=assumptions,
+            assumptions=effective_assumptions,
             rounding_conventions=rounding_conventions,
             provider=round_2_result.provider,
             model_id=round_2_result.model_id,
@@ -1209,4 +1341,6 @@ class FinancialToolOrchestrator:
             token_usage=aggregate_tokens,
             total_latency_seconds=total_latency_seconds,
             rate_limit_info=latest_rate_limit_snapshot,
+            explanation_verification_status=verification_report.status,
+            explanation_verification_issues=[],
         )

@@ -19,10 +19,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import date
+import re
 import time
 from typing import Any
 
 from app.core.prompts import FINANCIAL_COPILOT_SYSTEM_PROMPT
+from app.finance.explanation_verifier import (
+    ExplanationVerificationStatus,
+    detect_false_calculator_execution_claim,
+)
 from app.knowledge.grounding_models import (
     GenerationStatus,
     GroundedRateLimitSnapshot,
@@ -41,13 +46,140 @@ from app.services.grounded_answer_service import GroundedAnswerService
 from app.services.query_router import FinancialQueryRouter
 from app.services.route_models import (
     QueryRoute,
+    RequiredCapability,
     RouteDecision,
     RoutedQueryResult,
+    RoutingBudget,
 )
 from app.services.tool_orchestrator import (
     FinancialToolOrchestrator,
     OrchestrationStatus,
+    ToolOrchestrationResult,
 )
+
+# Minimum remaining token headroom required before attempting a 2nd upstream LLM call in COMBINED.
+_COMBINED_MIN_PART_2_TOKENS_HEADROOM: int = 400
+
+# Conservative direct-LLM safety detectors (Section 7): catch unhedged return guarantees or
+# speculative allocation endorsements for essential near-term funds without harming legitimate
+# educational explanations that warn against guaranteed returns.
+_DIRECT_GUARANTEE_PATTERN = re.compile(
+    r"\b(?:guarantees?\s+(?:a\s+)?(?:(?:profit|profits|returns?|gains?)\b|\d+%)|"
+    r"guaranteed\s+(?:(?:profit|profits|returns?|gains?)\b|\d+%)|"
+    r"risk[- ]?free\s+(?:high\s+)?(?:returns?|profit|crypto|stock|options?)\b|"
+    r"100%\s+guaranteed\s+(?:return|profit|gain)\b)",
+    re.IGNORECASE,
+)
+_DIRECT_SAFETY_NEGATION_PATTERN = re.compile(
+    r"\b(?:no|not|never|cannot|can\s+not|does\s+not|do\s+not|avoid|beware|red\s+flag|"
+    r"warning|scam|fraud|unrealistic|impossible|no\s+investment\s+can)\b",
+    re.IGNORECASE,
+)
+_ESSENTIAL_NEAR_TERM_USER_PATTERN = re.compile(
+    r"\b(?:tuition|rent|mortgage\s+payment|emergency\s+fund|medical\s+bill|down\s+payment)\b",
+    re.IGNORECASE,
+)
+_SPECULATIVE_ENDORSEMENT_PATTERN = re.compile(
+    r"\b(?:recommend|allocate|invest|put)\b[^.\n]{0,45}\b(?:\d+%\s+(?:in|into|to)\s+)?"
+    r"(?:crypto|bitcoin|ethereum|options|penny\s+stocks?|meme\s+stocks?|leveraged\s+etfs?)\b",
+    re.IGNORECASE,
+)
+
+
+def check_direct_response_safety(
+    user_message: str,
+    reply_text: str,
+) -> tuple[bool, str | None, str | None]:
+    """Conservatively audit direct-LLM prose for false tool claims or unsafe financial advice.
+
+    Returns `(is_safe, violation_code, constructive_replacement_text)`.
+    """
+    if not reply_text or not reply_text.strip():
+        return True, None, None
+
+    false_calc_claim = detect_false_calculator_execution_claim(
+        reply_text,
+        has_successful_calculation=False,
+    )
+    if false_calc_claim is not None:
+        return (
+            False,
+            "unsupported_calculator_execution_claim",
+            (
+                "Educational Notice:\n"
+                "No deterministic financial calculator was executed for this turn, so the "
+                "generated response claiming calculator verification was discarded. "
+                "If you would like a deterministic calculation (compound interest, SIP, "
+                "loan EMI, emergency fund, or savings goal), please provide the required "
+                "principal/amount, annual rate (if applicable), and duration."
+            ),
+        )
+
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", reply_text):
+        cleaned = sentence.strip()
+        if not cleaned:
+            continue
+        match = _DIRECT_GUARANTEE_PATTERN.search(cleaned)
+        if match is not None:
+            local_prefix = cleaned[max(0, match.start() - 45) : match.end() + 20]
+            if not _DIRECT_SAFETY_NEGATION_PATTERN.search(local_prefix):
+                return (
+                    False,
+                    "unsafe_guaranteed_return_claim",
+                    (
+                        "Educational Risk Note:\n"
+                        "No market investment can guarantee high returns or eliminate risk of loss. "
+                        "Higher potential returns always involve higher volatility and possible loss "
+                        "of principal. When evaluating any goal, match the risk level and liquidity "
+                        "of an option to your time horizon rather than relying on return guarantees."
+                    ),
+                )
+
+    if _ESSENTIAL_NEAR_TERM_USER_PATTERN.search(user_message):
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", reply_text):
+            cleaned = sentence.strip()
+            if not cleaned:
+                continue
+            spec_match = _SPECULATIVE_ENDORSEMENT_PATTERN.search(cleaned)
+            if spec_match is not None:
+                local_prefix = cleaned[max(0, spec_match.start() - 45) : spec_match.end()]
+                if not _DIRECT_SAFETY_NEGATION_PATTERN.search(local_prefix):
+                    return (
+                        False,
+                        "unsafe_near_term_speculation_recommendation",
+                        (
+                            "Educational Risk Note for Essential Near-Term Funds:\n"
+                            "Money needed for essential near-term obligations (such as tuition, rent, "
+                            "or emergency expenses) generally prioritizes capital preservation and "
+                            "liquidity over chasing high returns. Volatile or speculative assets "
+                            "can lose substantial value right when the funds are due, and no investment "
+                            "can guarantee short-term profits. Consider focusing on budgeting, timeline "
+                            "planning, and low-volatility liquid savings vehicles suitable for your region."
+                        ),
+                    )
+
+    return True, None, None
+
+
+def _calc_exhausted_rate_limit_quota(calc_res: ToolOrchestrationResult | None) -> bool:
+    """Return True if Part 1 hit a rate limit or reported insufficient quota for a 2nd LLM call."""
+    if calc_res is None:
+        return False
+    if calc_res.error is not None and calc_res.error.code in {
+        "rate_limit_exceeded",
+        "insufficient_rate_limit_quota",
+    }:
+        return True
+    rl = calc_res.rate_limit_info
+    if rl is not None:
+        if rl.remaining_requests is not None and rl.remaining_requests <= 0:
+            return True
+        if (
+            rl.remaining_tokens is not None
+            and rl.remaining_tokens < _COMBINED_MIN_PART_2_TOKENS_HEADROOM
+        ):
+            return True
+    return False
 
 
 def _to_grounded_rate_limit(
@@ -172,18 +304,12 @@ class FinancialQueryService:
         self._enable_knowledge_retrieval = enable_knowledge_retrieval
         self._knowledge_unavailable_reason = knowledge_unavailable_reason
 
-        # Dedicated single-call orchestrator for COMBINED queries: runs Round 1 extraction +
-        # deterministic Python calculation + deterministic formatter summary using ONLY 1 LLM call,
-        # reserving the 2nd call in the shared 2-request budget for GroundedAnswerService.
+        # Dedicated single-call orchestrator for COMBINED queries (FC-009): uses the public
+        # `with_limits()` factory so ALL configured limits (`system_prompt`, `max_history_turns`,
+        # `max_context_chars`, `round_2_tool_schema_mode`, `min_round_2_completion_headroom`)
+        # are preserved cleanly without accessing private orchestrator attributes.
         self._single_call_tool_orchestrator: FinancialToolOrchestrator | None = (
-            FinancialToolOrchestrator(
-                llm_provider=llm_provider,
-                tool_registry=tool_orchestrator._registry,
-                tool_dispatcher=tool_orchestrator._dispatcher,
-                max_inference_requests=1,
-                max_tool_rounds=1,
-                max_tool_calls_per_round=3,
-            )
+            tool_orchestrator.with_limits(max_inference_requests=1)
             if tool_orchestrator is not None
             else None
         )
@@ -220,9 +346,9 @@ class FinancialQueryService:
                 route=QueryRoute.CLARIFICATION_REQUIRED,
                 reason_code="invalid_conversation_history",
                 explanation=str(history_error),
-                required_capabilities=[],
-                execution_budget=self._router.route("").execution_budget,
-            ) if False else self._router.route("")
+                required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],
+                execution_budget=RoutingBudget(max_inference_requests=0),
+            )
             return RoutedQueryResult(
                 question=question,
                 route_decision=fallback_decision,
@@ -296,6 +422,43 @@ class FinancialQueryService:
                     total_latency_ms=_elapsed_ms(),
                     error_code=err.error_code,
                     error_message=err.public_message,
+                )
+
+            is_safe, safety_code, safe_replacement = check_direct_response_safety(
+                question.strip(),
+                llm_res.content,
+            )
+            if not is_safe and safe_replacement is not None:
+                return RoutedQueryResult(
+                    question=question.strip(),
+                    route_decision=decision,
+                    final_response_text=safe_replacement,
+                    answer_is_ai_generated=False,
+                    execution_status="partial_fallback",
+                    policy_used=retrieval_policy,
+                    calculator_verification_status=(
+                        ExplanationVerificationStatus.VERIFICATION_FAILED_FALLBACK_APPLIED.value
+                        if safety_code == "unsupported_calculator_execution_claim"
+                        else None
+                    ),
+                    direct_llm_provider=llm_res.provider,
+                    direct_llm_model_id=llm_res.model_id,
+                    direct_llm_is_mock=llm_res.is_mock,
+                    direct_llm_finish_reason=llm_res.finish_reason,
+                    direct_llm_was_truncated=llm_res.was_truncated,
+                    direct_llm_rate_limit_info=_to_grounded_rate_limit(llm_res.rate_limit_info),
+                    total_inference_requests=1,
+                    total_token_usage=GroundedTokenUsage(
+                        input_tokens=llm_res.token_usage.input_tokens,
+                        completion_tokens=llm_res.token_usage.completion_tokens,
+                        total_tokens=llm_res.token_usage.total_tokens,
+                    ),
+                    total_latency_ms=_elapsed_ms(),
+                    governance_notices=[
+                        f"SAFETY_GUARDRAIL_FALLBACK: Replaced unverified direct response ({safety_code})."
+                    ],
+                    error_code=safety_code,
+                    error_message=f"Direct AI response failed safety verification ({safety_code}).",
                 )
 
             return RoutedQueryResult(
@@ -373,6 +536,8 @@ class FinancialQueryService:
                 ),
                 execution_status=exec_status,
                 policy_used=retrieval_policy,
+                calculator_verification_status=tool_res.explanation_verification_status.value,
+                calculator_verification_issues=list(tool_res.explanation_verification_issues),
                 calculator_result=tool_res,
                 total_inference_requests=tool_res.inference_request_count,
                 total_token_usage=GroundedTokenUsage(
@@ -465,6 +630,9 @@ class FinancialQueryService:
                 answer_is_ai_generated=grounded_res.answer_is_ai_generated,
                 execution_status=status_map[grounded_res.generation_status],
                 policy_used=retrieval_policy,
+                sources_human_approved=grounded_res.sources_human_approved,
+                grounding_verification_status=grounded_res.grounding_verification_status,
+                grounding_verification_issues=list(grounded_res.grounding_verification_issues),
                 approved_for_production_use=grounded_res.approved_for_production_use,
                 contains_unreviewed_preview_evidence=grounded_res.contains_unreviewed_preview_evidence,
                 grounded_result=grounded_res,
@@ -481,6 +649,9 @@ class FinancialQueryService:
         #    including attempted and failed requests!)
         #    - Part A: <= 1-call FinancialToolOrchestrator -> deterministic summary
         #    - Part B: <= 1-call GroundedAnswerService -> cited evidence / abstention
+        #    - FC-009: If Part A hit a provider rate limit or exhausted quota,
+        #      do NOT fire a 2nd upstream LLM call; serve eligible local evidence
+        #      with 0 additional inference calls!
         # ------------------------------------------------------------------
         calc_subquery = decision.subtasks.get("calculation_query") or question.strip()
         knowledge_subquery = decision.subtasks.get("knowledge_query") or question.strip()
@@ -513,6 +684,8 @@ class FinancialQueryService:
         knowledge_error_msg: str | None = None
 
         remaining_inference_budget = max(0, 2 - calc_calls)
+        quota_exhausted_in_part_1 = _calc_exhausted_rate_limit_quota(calc_res)
+
         if not self._enable_knowledge_retrieval:
             knowledge_section_body = (
                 "Knowledge Retrieval Disabled:\n"
@@ -543,6 +716,30 @@ class FinancialQueryService:
             )
             knowledge_error_code = "inference_budget_exhausted"
             knowledge_error_msg = "Shared 2-request inference budget exhausted."
+        elif quota_exhausted_in_part_1:
+            # FC-009: Never attempt a second upstream LLM request after a Part-1 rate limit
+            # or exhausted quota snapshot; still perform 0-inference local evidence retrieval
+            # so any eligible authoritative reference excerpts are preserved cleanly.
+            quota_reason = (
+                "Skipped second upstream AI call because Part 1 encountered a provider "
+                "rate limit or exhausted remaining request/token quota."
+            )
+            grounded_res = self._grounded_service.retrieve_evidence_only_without_inference(
+                knowledge_subquery,
+                filters=retrieval_filters,
+                reason=quota_reason,
+                error_code="rate_limit_quota_exhausted",
+            )
+            knowledge_calls = 0
+            knowledge_tokens = GroundedTokenUsage()
+            knowledge_section_body = grounded_res.answer_text
+            knowledge_error_code = grounded_res.error_code or "rate_limit_quota_exhausted"
+            knowledge_error_msg = grounded_res.error_message or quota_reason
+            notices.extend(grounded_res.preview_and_governance_notices)
+            notices.append(
+                "RATE_LIMIT_QUOTA_PROTECTED: Avoided a second upstream LLM call after Part-1 "
+                "rate-limit/quota depletion; served deterministic local evidence where available."
+            )
         else:
             grounded_res = await self._grounded_service.generate_grounded_answer(
                 knowledge_subquery,
@@ -598,6 +795,7 @@ class FinancialQueryService:
             in (
                 GenerationStatus.EVIDENCE_ONLY_FALLBACK,
                 GenerationStatus.INSUFFICIENT_EVIDENCE,
+                GenerationStatus.CLARIFICATION_REQUIRED,
             )
         )
 
@@ -618,6 +816,14 @@ class FinancialQueryService:
             if (calc_res is not None and calc_res.error is not None and not calc_succeeded)
             else None
         )
+        # Preserve accurate error priority: if Part 1 failed with rate_limit_exceeded or
+        # input_contradiction while Part 2 was skipped/partial, surface the primary failure clearly.
+        effective_error_code = calc_error_code or knowledge_error_code
+        effective_error_msg = (
+            f"{calc_error_msg} | {knowledge_error_msg}"
+            if (calc_error_msg and knowledge_error_msg and calc_error_msg != knowledge_error_msg)
+            else (calc_error_msg or knowledge_error_msg)
+        )
 
         return RoutedQueryResult(
             question=question.strip(),
@@ -626,6 +832,21 @@ class FinancialQueryService:
             answer_is_ai_generated=bool(grounded_res and grounded_res.answer_is_ai_generated),
             execution_status=combined_status,
             policy_used=retrieval_policy,
+            sources_human_approved=bool(grounded_res and grounded_res.sources_human_approved),
+            grounding_verification_status=(
+                grounded_res.grounding_verification_status if grounded_res is not None else None
+            ),
+            grounding_verification_issues=(
+                list(grounded_res.grounding_verification_issues)
+                if grounded_res is not None
+                else []
+            ),
+            calculator_verification_status=(
+                calc_res.explanation_verification_status.value if calc_res is not None else None
+            ),
+            calculator_verification_issues=(
+                list(calc_res.explanation_verification_issues) if calc_res is not None else []
+            ),
             approved_for_production_use=bool(grounded_res and grounded_res.approved_for_production_use),
             contains_unreviewed_preview_evidence=bool(
                 grounded_res and grounded_res.contains_unreviewed_preview_evidence
@@ -636,6 +857,6 @@ class FinancialQueryService:
             total_token_usage=total_tokens,
             total_latency_ms=_elapsed_ms(),
             governance_notices=notices,
-            error_code=knowledge_error_code or calc_error_code,
-            error_message=knowledge_error_msg or calc_error_msg,
+            error_code=effective_error_code,
+            error_message=effective_error_msg,
         )

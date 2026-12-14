@@ -23,6 +23,14 @@ from app.finance.currency import (
     resolve_currency_from_text,
 )
 from app.finance.emergency_fund import calculate_emergency_fund
+from app.finance.explanation_verifier import (
+    CALCULATOR_VERIFICATION_LIMITATION_NOTE,
+    CalculatorExplanationVerificationReport,
+    ExplanationVerificationIssue,
+    ExplanationVerificationStatus,
+    detect_false_calculator_execution_claim,
+    verify_calculator_explanation,
+)
 from app.finance.input_validation import (
     FieldValidationRecord,
     FinancialInputValidationReport,
@@ -72,6 +80,8 @@ from app.finance.recurring_investment import calculate_recurring_investment
 from app.finance.savings_goal import calculate_savings_goal
 
 __all__ = [
+    "CALCULATOR_VERIFICATION_LIMITATION_NOTE",
+    "CalculatorExplanationVerificationReport",
     "CompoundInterestInput",
     "CompoundInterestResult",
     "CompoundingFrequency",
@@ -84,6 +94,8 @@ __all__ = [
     "DEFAULT_MONETARY_DECIMALS",
     "EmergencyFundInput",
     "EmergencyFundResult",
+    "ExplanationVerificationIssue",
+    "ExplanationVerificationStatus",
     "FieldValidationRecord",
     "FinancialCalculationError",
     "FinancialInputValidationReport",
@@ -115,6 +127,7 @@ __all__ = [
     "calculate_recurring_investment",
     "calculate_savings_goal",
     "check_explanation_currency_consistency",
+    "detect_false_calculator_execution_claim",
     "extract_currency_markers_from_text",
     "extract_explicit_annual_rates",
     "extract_explicit_contribution_timing",
@@ -130,4 +143,5 @@ __all__ = [
     "resolve_currency_from_text",
     "validate_extracted_tool_arguments",
     "validate_monetary_input_precision",
+    "verify_calculator_explanation",
 ]

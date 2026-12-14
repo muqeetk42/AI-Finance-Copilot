@@ -554,9 +554,42 @@ class ChatResponse(BaseModel):
         default=False,
         description="True when any retrieved or cited source is an archived historical tax-year reference.",
     )
+    sources_human_approved: bool = Field(
+        default=False,
+        description=(
+            "True ONLY when STRICT policy grounded the response exclusively with human-approved "
+            "sources. Reflects source document governance only, NOT answer-level factual certification."
+        ),
+    )
+    grounding_verification_status: str | None = Field(
+        default=None,
+        description=(
+            "Explicit runtime grounding check status ('passed_conservative_checks', "
+            "'failed_verification_fallback', 'evidence_only_no_synthesis', or 'not_applicable')."
+        ),
+    )
+    grounding_verification_issues: list[str] = Field(
+        default_factory=list,
+        description="Sanitized human-readable grounding discrepancies detected at runtime.",
+    )
+    calculator_verification_status: str | None = Field(
+        default=None,
+        description=(
+            "Explicit deterministic calculator-explanation check status ('consistent_with_tool_outputs', "
+            "'verification_failed_fallback_applied', or 'not_applicable')."
+        ),
+    )
+    calculator_verification_issues: list[str] = Field(
+        default_factory=list,
+        description="Sanitized human-readable discrepancies detected between calculator outputs and prose.",
+    )
     approved_for_production_use: bool = Field(
         default=False,
-        description="True only when STRICT policy grounded the response exclusively with human-approved sources.",
+        description=(
+            "Narrowed backward-compatible indicator: True ONLY when sources_human_approved is True "
+            "AND grounding_verification_status == 'passed_conservative_checks'. Does NOT certify "
+            "universal semantic entailment or current legal/regulatory validity."
+        ),
     )
     missing_information_fields: list[str] = Field(
         default_factory=list,

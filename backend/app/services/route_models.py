@@ -157,6 +157,23 @@ class RoutedQueryResult(BaseModel):
         ),
     )
     policy_used: RetrievalPolicy = RetrievalPolicy.STRICT
+    sources_human_approved: bool = Field(
+        default=False,
+        description=(
+            "True ONLY when STRICT policy grounded the response exclusively with "
+            "human-approved sources (document governance only, NOT factual certification)."
+        ),
+    )
+    grounding_verification_status: str | None = Field(
+        default=None,
+        description="Explicit runtime grounding verification status when RAG ran.",
+    )
+    grounding_verification_issues: list[str] = Field(default_factory=list)
+    calculator_verification_status: str | None = Field(
+        default=None,
+        description="Explicit deterministic calculator-explanation verification status.",
+    )
+    calculator_verification_issues: list[str] = Field(default_factory=list)
     approved_for_production_use: bool = False
     contains_unreviewed_preview_evidence: bool = False
     calculator_result: ToolOrchestrationResult | None = Field(

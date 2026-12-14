@@ -242,6 +242,12 @@ def _format_savings_goal(
     """Deterministic summary for `calculate_savings_goal`."""
     data = execution.result or {}
     is_achieved = bool(data.get("is_already_achieved", False))
+    minor_decimals = (
+        execution.currency.minor_unit_decimals
+        if execution.currency is not None
+        else 2
+    )
+    minor_unit_label = "1" if minor_decimals == 0 else ("0." + "0" * (minor_decimals - 1) + "1")
     lines: list[str] = [
         "Deterministic Calculator Summary — Savings Goal (calculate_savings_goal)",
         "Currency: " + (currency_label.strip() if currency_label and currency_label.strip() else "Not specified (currency-agnostic values)"),
@@ -254,7 +260,7 @@ def _format_savings_goal(
         f"- Contribution timing: {_format_timing_label(data.get('contribution_timing'))}",
         "Outputs (illustrative, growth not guaranteed):",
         f"- Goal already achieved without new contributions: {'Yes' if is_achieved else 'No'}",
-        f"- Actionable minimum monthly contribution (rounded up to 0.01 if needed to prevent shortfall): {_format_money(data.get('required_monthly_contribution'), currency_label)}",
+        f"- Actionable minimum monthly contribution (rounded up to {minor_unit_label} if needed to prevent shortfall): {_format_money(data.get('required_monthly_contribution'), currency_label)}",
         f"- Theoretical half-up monthly contribution: {_format_money(data.get('theoretical_monthly_contribution'), currency_label)}",
         f"- Projected new contributions: {_format_money(data.get('projected_new_contributions'), currency_label)}",
         f"- Projected total contributions (existing + new): {_format_money(data.get('projected_total_contributions'), currency_label)}",

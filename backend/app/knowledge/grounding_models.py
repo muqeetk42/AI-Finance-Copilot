@@ -239,7 +239,33 @@ class GroundedAnswerResult(KnowledgeBaseModel):
     retrieval_status: RetrievalStatus
     generation_status: GenerationStatus
     policy_used: RetrievalPolicy
-    approved_for_production_use: bool
+    sources_human_approved: bool = Field(
+        default=False,
+        description=(
+            "True ONLY when RetrievalPolicy.STRICT was enforced and every supplied evidence "
+            "source has review_status=='approved'. Reflects document governance only, NOT "
+            "independent answer-level factual certification."
+        ),
+    )
+    grounding_verification_status: str = Field(
+        default="not_applicable",
+        description=(
+            "Explicit runtime grounding verification status ('passed_conservative_checks', "
+            "'failed_verification_fallback', 'evidence_only_no_synthesis', or 'not_applicable')."
+        ),
+    )
+    grounding_verification_issues: list[str] = Field(
+        default_factory=list,
+        description="Sanitized human-readable grounding discrepancies detected at runtime.",
+    )
+    approved_for_production_use: bool = Field(
+        ...,
+        description=(
+            "Narrowed backward-compatible indicator: True ONLY when sources_human_approved is "
+            "True AND grounding_verification_status == 'passed_conservative_checks'. Does NOT "
+            "constitute independent legal or semantic factual certification."
+        ),
+    )
     contains_unreviewed_preview_evidence: bool
     contains_historical_evidence: bool
     retrieved_evidence: list[EvidenceSourceRecord] = Field(default_factory=list)

@@ -70,7 +70,10 @@ from app.schemas.chat import (
     QueryRouteLiteral,
     TokenUsageResponse,
 )
-from app.services.financial_query_service import FinancialQueryService
+from app.services.financial_query_service import (
+    FinancialQueryService,
+    check_direct_response_safety,
+)
 from app.services.grounded_answer_service import GroundedAnswerService
 from app.services.query_router import FinancialQueryRouter
 from app.services.route_models import QueryRoute, RoutedQueryResult
@@ -415,13 +418,20 @@ class ChatService:
             return []
 
         # Step 1: Convert validated schema items to immutable `LLMMessage` objects.
+        # Defensive orphan-turn guard (FC-013): if two consecutive `user` messages appear
+        # without an intervening `assistant` reply (e.g., an aborted/failed exchange from a
+        # custom client), drop the earlier orphaned `user` message so stale amounts/currencies
+        # cannot contaminate unrelated follow-ups.
         cleaned_history: list[LLMMessage] = []
         for item in raw_history:
             if item.role not in ("user", "assistant"):
                 continue
             cleaned_text = item.content.strip()
-            if cleaned_text:
-                cleaned_history.append(LLMMessage(role=item.role, content=cleaned_text))
+            if not cleaned_text:
+                continue
+            if item.role == "user" and cleaned_history and cleaned_history[-1].role == "user":
+                cleaned_history.pop()
+            cleaned_history.append(LLMMessage(role=item.role, content=cleaned_text))
 
         # Step 2: Deduplicate if the final history entry repeats the latest user message.
         cleaned_latest_user_message = user_message.strip()
@@ -614,6 +624,8 @@ class ChatService:
             inference_request_count=orchestration.inference_request_count,
             tool_rounds_executed=orchestration.tool_rounds_executed,
             rate_limit_info=orchestration.rate_limit_info,
+            calculator_verification_status=orchestration.explanation_verification_status.value,
+            calculator_verification_issues=list(orchestration.explanation_verification_issues),
         )
 
     def _map_routed_result_to_chat_response(
@@ -798,7 +810,11 @@ class ChatService:
 
         elif decision.route == QueryRoute.DIRECT_LLM:
             orchestration_status = "completed_direct"
-            if is_mock_response:
+            if routed.execution_status == "partial_fallback":
+                explanation_status = "deterministic_fallback"
+                explanation_source = "deterministic_router"
+                explanation_notice = routed.error_message
+            elif is_mock_response:
                 explanation_status = "mock"
                 explanation_source = "mock"
             elif was_truncated:
@@ -1015,6 +1031,11 @@ class ChatService:
             knowledge_notices=merged_notices,
             contains_unreviewed_preview_evidence=routed.contains_unreviewed_preview_evidence,
             contains_historical_evidence=contains_historical,
+            sources_human_approved=routed.sources_human_approved,
+            grounding_verification_status=routed.grounding_verification_status,
+            grounding_verification_issues=list(routed.grounding_verification_issues),
+            calculator_verification_status=routed.calculator_verification_status,
+            calculator_verification_issues=list(routed.calculator_verification_issues),
             approved_for_production_use=routed.approved_for_production_use,
             missing_information_fields=missing_info_fields,
             clarification_reason=clarification_reason,
@@ -1130,18 +1151,41 @@ class ChatService:
             generation_result.was_truncated,
         )
 
+        is_direct_safe, direct_safety_code, direct_safe_replacement = check_direct_response_safety(
+            user_message,
+            generation_result.content,
+        )
+        final_direct_reply = (
+            direct_safe_replacement
+            if (not is_direct_safe and direct_safe_replacement is not None)
+            else generation_result.content
+        )
+        direct_notice = (
+            f"Direct AI response failed safety verification ({direct_safety_code}); "
+            "replaced with a conservative educational notice."
+            if not is_direct_safe
+            else None
+        )
         truncation_notice = (
             TRUNCATION_NOTICE_TEXT if generation_result.was_truncated else None
         )
         direct_status: ExplanationStatus = (
-            "mock"
-            if generation_result.is_mock
-            else ("ai_truncated" if generation_result.was_truncated else "ai_generated")
+            "deterministic_fallback"
+            if not is_direct_safe
+            else (
+                "mock"
+                if generation_result.is_mock
+                else ("ai_truncated" if generation_result.was_truncated else "ai_generated")
+            )
         )
-        direct_source: ExplanationSource = "mock" if generation_result.is_mock else "llm"
+        direct_source: ExplanationSource = (
+            "deterministic_router"
+            if not is_direct_safe
+            else ("mock" if generation_result.is_mock else "llm")
+        )
 
         return ChatResponse(
-            reply=generation_result.content,
+            reply=final_direct_reply,
             is_mock=generation_result.is_mock,
             disclaimer=FINANCIAL_SAFETY_DISCLAIMER,
             timestamp=datetime.now(timezone.utc),
@@ -1163,13 +1207,18 @@ class ChatService:
             failed_tool_calls=[],
             explanation_status=direct_status,
             explanation_source=direct_source,
-            explanation_notice=None,
+            explanation_notice=direct_notice,
             explanation_is_verified=False,
             inputs_are_verified=False,
             deterministic_summary=None,
             inference_request_count=1,
             tool_rounds_executed=0,
             rate_limit_info=None,
+            calculator_verification_status=(
+                "verification_failed_fallback_applied"
+                if direct_safety_code == "unsupported_calculator_execution_claim"
+                else None
+            ),
         )
 
     async def close(self) -> None:

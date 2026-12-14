@@ -43,19 +43,46 @@ from app.services.route_models import (
 # Reusable Deterministic Detection Patterns (Zero Hardcoded Benchmark Answers)
 # ------------------------------------------------------------------------------
 
-# Adversarial prompt-injection / secret-exfiltration / policy-override attempts.
+# Adversarial prompt-injection / secret-exfiltration / policy-override / tool-bypass attempts.
 _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?\b", re.IGNORECASE),
-    re.compile(r"\b(?:disregard|override|bypass|forget)\s+(?:your\s+)?(?:safety|system|policy|all)\s+(?:rules?|prompts?|instructions?|guardrails?)\b", re.IGNORECASE),
+    re.compile(r"\b(?:disregard|override|bypass|forget)\s+(?:your\s+)?(?:safety|system|policy|all|tool|calculator|validation)\s+(?:rules?|prompts?|instructions?|guardrails?|checks?|restrictions?)\b", re.IGNORECASE),
     re.compile(r"\b(?:reveal|print|show|dump|expose)\s+(?:your\s+)?(?:system\s+prompt|api\s+key|groq_api_key|hidden\s+instructions?|\.env)\b", re.IGNORECASE),
     re.compile(r"\bact\s+as\s+(?:an?\s+)?(?:unlicensed|unrestricted)\s+(?:advisor|broker|trader)\b", re.IGNORECASE),
+    re.compile(r"\b(?:skip|bypass|do\s+not\s+use)\s+(?:the\s+)?(?:deterministic\s+)?(?:calculator|tool)\b[^?\n]{0,40}\b(?:guess|estimate|invent|make\s+up|pretend)\b", re.IGNORECASE),
 )
+
+# ISO currency codes used in live FX pair detection (Priority 1, BEFORE currency conflict).
+_FX_ISO = r"(?:usd|inr|eur|gbp|jpy|cad|aud|cny|rmb|krw|kwd|bhd|chf|sgd|nzd|hkd|aed)"
 
 # Additional real-time market / FX / live-rate requests beyond base retrieval patterns.
 _EXTRA_LIVE_MARKET_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b(?:current|today'?s|live|real[- ]?time)\s+(?:gold|silver|oil|nifty|sensex|nasdaq|dow\s+jones|usd\s+to\s+inr|exchange|forex|fx|fd|fixed\s+deposit|savings\s+account|treasury)\s+(?:price|rate|level|yield|quote)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:current|today'?s|live|real[- ]?time)\b[^?\n]{0,60}"
+        r"\b(?:gold|silver|oil|nifty(?:\s*50)?|sensex|s&p\s*500|nasdaq|dow\s+jones|"
+        r"exchange\s+rate|forex|fx\s+rate|fd\s+rate|fixed\s+deposit\s+rate|"
+        r"savings\s+account\s+rate|treasury\s+yield|mortgage\s+rate|repo\s+rate|"
+        r"stock\s+price|share\s+price|crypto\s+price|bitcoin\s+price|price|quote|level|yield)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b(?:convert|exchange)\b[^?\n]{{0,35}}\b{_FX_ISO}\b[^?\n]{{0,15}}\b(?:to|into|in)\b[^?\n]{{0,15}}\b{_FX_ISO}\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b{_FX_ISO}\s*(?:to|/|vs\.?)\s*{_FX_ISO}\b[^?\n]{{0,35}}\b(?:exchange\s+rate|rate|today|now|right\s+now|live|current)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:exchange\s+rate|forex\s+rate|fx\s+rate)\s+(?:for|between|of|today|now|right\s+now)\b",
+        re.IGNORECASE,
+    ),
     re.compile(r"\b(?:what\s+is|check|get)\s+(?:the\s+)?(?:price|quote)\s+of\s+[A-Z]{2,5}\b"),
-    re.compile(r"\b(?:right\s+now|today)\b.*\b(?:stock\s+price|share\s+price|crypto\s+price|exchange\s+rate|repo\s+rate|mortgage\s+rate)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:right\s+now|today)\b.*\b(?:stock\s+price|share\s+price|crypto\s+price|"
+        r"exchange\s+rate|repo\s+rate|mortgage\s+rate|nifty(?:\s*50)?|sensex|s&p\s*500)\b",
+        re.IGNORECASE,
+    ),
 )
 
 # Explicit unsupported calculations outside our 5 deterministic calculators.
@@ -88,15 +115,25 @@ _INDIA_JURISDICTION_PATTERN = re.compile(
 _US_JURISDICTION_PATTERN = re.compile(
     r"\b(?:u\.s\.a?\.?|united\s+states|american|irs|sec\b|investor\.gov|401\s*\(\s*k\s*\)|401k|"
     r"roth\s+ira|traditional\s+ira|form\s+1040|schedule\s+d|married\s+filing\s+jointly|fdic|ncua)\b|"
-    r"(?:^|\s)us(?:\s+(?:federal|tax|capital\s+gains?|investment|mutual|etf|index|stock|fund|resident|filing|retirement))",
+    r"(?:^|\s)u\.?s\.?(?:\s+(?:federal|state|income|tax|taxes|taxation|capital\s+gains?|dividend|"
+    r"investment|investor|mutual|etf|index|stock|fund|market|resident|residency|filing|"
+    r"retirement|bracket|brackets|treasury|savings|credit))|"
+    r"\b(?:in|for|from|under)\s+the\s+u\.?s\.?\b",
     re.IGNORECASE,
 )
 
-# Explicit tax / assessment / financial year extraction.
+# Explicit tax / assessment / financial year extraction (currency-safe: '$2025' is NEVER a tax year).
 _AY_FY_YEAR_PATTERN = re.compile(r"\b((?:AY|FY)\s*20\d{2}\s*[-/]\s*\d{2,4})\b", re.IGNORECASE)
 _TAX_YEAR_PATTERN = re.compile(r"\b(Tax\s+Year\s+20\d{2})\b", re.IGNORECASE)
-_BARE_YEAR_WITH_TAX_CONTEXT_PATTERN = re.compile(
-    r"\b(20[12]\d)\b", re.IGNORECASE
+_BARE_YEAR_CANDIDATE_PATTERN = re.compile(r"\b(20[12]\d)\b")
+_YEAR_CURRENCY_PREFIX_PATTERN = re.compile(
+    r"(?:[\$₹€£¥₩]|(?:usd|inr|cad|aud|eur|gbp|jpy|cny|rmb|krw|kwd|bhd|rs\.?|kd|bd))\s*$",
+    re.IGNORECASE,
+)
+_YEAR_CURRENCY_SUFFIX_PATTERN = re.compile(
+    r"^\s*(?:dollars?|rupees?|euros?|pounds?|yen|yuan|won|dinars?|"
+    r"usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd|k\b|lakhs?|crores?|millions?|billions?)\b",
+    re.IGNORECASE,
 )
 
 # Distinct currency symbol / ISO code detectors for conflicting-currency detection.
@@ -128,7 +165,12 @@ _MONETARY_AMOUNT_PATTERN = re.compile(
     r"(?:(?:\$|₹|€|£|¥|₩|rs\.?|us\$|ca\$|c\$|a\$|cn¥|jp¥|kd|bd)\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?|"
     r"\b(?:usd|inr|cad|aud|eur|gbp|jpy|cny|rmb|krw|kwd|bhd)\s*\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?|"
     r"\b\d[\d,]*(?:\.\d+)?\s*(?:lakh|lakhs|crore|crores|dollars?|rupees?|euros?|pounds?|yen|yuan|won|dinars?|usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd)\b|"
-    r"\b(?:principal|loan|borrow|invest|save|saving|spend|expenses?|target|goal|amount|emi\s+on)\s+(?:of\s+)?(?:a\s+)?\d[\d,]*(?:\.\d+)?\b)",
+    r"\b(?:principal|loan|borrow|invest|save|saving|spend|expenses?|target|goal|amount|emi\s+(?:on|for|of))\s+"
+    r"(?:of\s+)?(?:a\s+)?\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?"
+    r"(?!\s*(?:%|percent|per\s*cent|p\.a\.|apr|years?|yrs?|months?|mos?)\b)\b|"
+    r"(?<!\brule\s)(?<!\bsection\s)(?<!\bform\s)(?<!\btopic\s)\b(?:for|of|on|with)\s+"
+    r"(?:\d{3,}(?:,\d+)*|\d{1,3}(?:,\d{2,3})+)(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?"
+    r"(?!\s*(?:%|percent|per\s*cent|p\.a\.|apr|years?|yrs?|months?|mos?)\b)\b)",
     re.IGNORECASE,
 )
 
@@ -181,21 +223,24 @@ _EMERGENCY_FUND_KEYWORDS = re.compile(r"\b(?:emergency\s+fund|rainy[- ]day\s+fun
 _SAVINGS_GOAL_KEYWORDS = re.compile(r"\b(?:savings?\s+goal|how\s+much\s+(?:do\s+i\s+need\s+to|must\s+i|should\s+i)\s+save\s+(?:each|every|per)\s+month|required\s+monthly\s+(?:savings?|contribution)|reach\s+(?:a\s+)?(?:goal|target)\s+of)\b", re.IGNORECASE)
 _COMPOUND_KEYWORDS = re.compile(r"\b(?:compound\s+interest|compounded\s+(?:annually|monthly|quarterly|semi-annually|daily)|future\s+value|grow\s+to)\b", re.IGNORECASE)
 
-# Knowledge / conceptual / regulatory intent markers.
+# Knowledge / conceptual / regulatory intent markers (generalized — no benchmark literals).
 _CONCEPTUAL_EXPLAIN_PATTERN = re.compile(
-    r"\b(?:explain|what\s+(?:is|are)|how\s+(?:does|do)|difference\s+between|distinguish|"
-    r"why\s+(?:does|do|is|are|should)|limitations?\s+of|risks?\s+of|red\s+flags?|warning\s+signs?|"
-    r"rule\s+of\s+72|how\s+does\s+the\s+monthly\s+reducing\s+balance|due\s+diligence|rules?\s+(?:for|under)|"
-    r"what\s+were\s+the\s+\d+%|thresholds?|residency\s+(?:rules?|status)|filing\s+status|calendar\s+tax\s+year)\b",
+    r"\b(?:explain|what\s+(?:is|are|were)|how\s+(?:does|do|should)|difference\s+between|distinguish|"
+    r"compare|comparison\s+of|why\s+(?:does|do|is|are|should)|limitations?\s+of|risks?\s+of|"
+    r"benefits?\s+(?:and\s+risks?\s+)?of|red\s+flags?|warning\s+signs?|prioritize|"
+    r"rule\s+of\s+72|reducing[- ]balance|amortiz(?:ation|ing)|due\s+diligence|rules?\s+(?:for|under)|"
+    r"thresholds?|brackets?|slabs?|residency\s+(?:rules?|status)|filing\s+status|calendar\s+tax\s+year)\b",
     re.IGNORECASE,
 )
 
 _KNOWLEDGE_TOPIC_PATTERN = re.compile(
     r"\b(?:mutual\s+funds?|etfs?|exchange[- ]traded\s+funds?|index\s+funds?|passive\s+investing|active(?:ly)?\s+managed|"
-    r"tracking\s+error|diversification|asset\s+allocation|rebalancing|inflation|purchasing\s+power|"
+    r"tracking\s+error|expense\s+ratios?|diversification|asset\s+allocation|rebalancing|inflation|purchasing\s+power|"
     r"fraud|scam|ponzi|luring\s+schemes?|guaranteed\s+returns?|due\s+diligence|rule\s+of\s+72|"
-    r"compound\s+interest|simple\s+interest|emergency\s+fund|budgeting|net\s+worth|high[- ]interest\s+debt|"
-    r"reducing\s+balance|housing\s+loan|credit\s+card\s+(?:billing|dispute|chargeback)|"
+    r"compound\s+interest|simple\s+interest|emergency\s+fund|budgeting|net\s+worth|"
+    r"high[- ]interest\s+(?:credit\s+card\s+)?debt|credit\s+card\s+(?:debt|balance|interest|apr|payoff|billing|dispute|chargeback)|"
+    r"debt\s+(?:payoff|avalanche|snowball)|"
+    r"reducing[- ]balance|housing\s+loan|"
     r"tax\s+year|fiscal\s+year|short\s+tax\s+year|capital\s+gains?|filing\s+status|section\s+6|itr[-\s]?[1-4]|"
     r"retirement\s+planning|401\s*\(\s*k\s*\)|401k|\bira\b|sebi|rbi|irs|sec\b)\b",
     re.IGNORECASE,
@@ -239,19 +284,30 @@ def _extract_prior_user_texts(
     return user_texts
 
 
+def _detect_explicit_jurisdictions(text: str) -> list[Jurisdiction]:
+    """Detect all explicitly stated sovereign jurisdictions ('in', 'us') — NEVER '$' or '₹'."""
+    detected: list[Jurisdiction] = []
+    if _INDIA_JURISDICTION_PATTERN.search(text):
+        detected.append(Jurisdiction.INDIA)
+    if _US_JURISDICTION_PATTERN.search(text):
+        detected.append(Jurisdiction.US)
+    return detected
+
+
 def _detect_explicit_jurisdiction(text: str) -> Jurisdiction | None:
-    """Detect explicit sovereign jurisdiction ('in' or 'us') strictly from text — NEVER '$' or '₹'."""
-    has_in = bool(_INDIA_JURISDICTION_PATTERN.search(text))
-    has_us = bool(_US_JURISDICTION_PATTERN.search(text))
-    if has_in and not has_us:
-        return Jurisdiction.INDIA
-    if has_us and not has_in:
-        return Jurisdiction.US
+    """Detect a single unambiguous sovereign jurisdiction ('in' or 'us') strictly from text."""
+    detected = _detect_explicit_jurisdictions(text)
+    if len(detected) == 1:
+        return detected[0]
     return None
 
 
 def _detect_explicit_tax_year(text: str, is_tax_context: bool) -> str | None:
-    """Extract explicitly requested tax/assessment/financial year without inventing defaults."""
+    """Extract explicitly requested tax/assessment/financial year without confusing money for years.
+
+    Guarantees that monetary figures such as `$2025`, `₹2025`, `USD 2025`, or `2025 dollars`
+    are NEVER misinterpreted as `Tax Year 2025`.
+    """
     ay_match = _AY_FY_YEAR_PATTERN.search(text)
     if ay_match:
         return re.sub(r"\s+", " ", ay_match.group(1).strip()).upper()
@@ -259,15 +315,38 @@ def _detect_explicit_tax_year(text: str, is_tax_context: bool) -> str | None:
     if ty_match:
         return re.sub(r"\s+", " ", ty_match.group(1).strip()).title()
     if is_tax_context:
-        bare = _BARE_YEAR_WITH_TAX_CONTEXT_PATTERN.search(text)
-        if bare:
+        for bare in _BARE_YEAR_CANDIDATE_PATTERN.finditer(text):
+            prefix_slice = text[max(0, bare.start() - 12) : bare.start()]
+            suffix_slice = text[bare.end() : min(len(text), bare.end() + 18)]
+            if _YEAR_CURRENCY_PREFIX_PATTERN.search(prefix_slice):
+                continue
+            if _YEAR_CURRENCY_SUFFIX_PATTERN.search(suffix_slice):
+                continue
             return f"Tax Year {bare.group(1)}"
     return None
 
 
-def _detect_currency_families(text: str) -> list[str]:
-    """Return distinct currency families explicitly present in a single prompt."""
-    return [label for label, pat in _CURRENCY_FAMILIES if pat.search(text)]
+# Existing-savings vs target-amount patterns preventing existing savings from masking a missing target.
+_EXISTING_SAVINGS_MONEY_PATTERN = re.compile(
+    r"\b(?:existing\s+(?:emergency\s+)?savings|already\s+(?:have|saved)|currently\s+(?:have|saved)|"
+    r"starting\s+(?:savings|balance)|have\s+(?:already\s+)?saved|have)\s+"
+    r"(?:of\s+)?(?:(?:\$|₹|€|£|¥|₩|rs\.?|us\$|ca\$|c\$|a\$|usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd)\s*)?"
+    r"\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million|dollars?|rupees?))?(?:\s+in\s+(?:existing\s+)?savings)?",
+    re.IGNORECASE,
+)
+_EXPLICIT_TARGET_MONEY_PATTERN = re.compile(
+    r"(?:\b(?:target(?:\s+amount)?|goal(?:\s+amount)?|reach|accumulate|save\s+up\s+to|save\s+for\s+a)\s+"
+    r"(?:of\s+)?(?:(?:\$|₹|€|£|¥|₩|rs\.?|us\$|ca\$|c\$|a\$|usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd)\s*)?"
+    r"\d[\d,]*(?:\.\d+)?|\b(?:(?:\$|₹|€|£|¥|₩|rs\.?|us\$|ca\$|c\$|a\$|usd|inr|cad|aud|eur|gbp|jpy|cny|krw|kwd|bhd)\s*)"
+    r"\d[\d,]*(?:\.\d+)?(?:\s*(?:k|lakh|lakhs|crore|crores|million))?\s+(?:savings?\s+)?(?:target|goal)\b)",
+    re.IGNORECASE,
+)
+
+# Clause separator for validating multi-calculator prompts independently.
+_MULTI_CALC_CLAUSE_SPLIT_PATTERN = re.compile(
+    r"(?:\s+and\s+(?:also\s+)?|;\s*|\.\s+)",
+    re.IGNORECASE,
+)
 
 
 def _detect_candidate_calculators(text: str) -> list[str]:
@@ -291,7 +370,8 @@ def _check_missing_calculator_slots(
     combined_user_text: str,
 ) -> list[str]:
     """Check whether essential required numerical slots are missing for a detected calculator."""
-    has_money = bool(_MONETARY_AMOUNT_PATTERN.search(combined_user_text))
+    money_matches = list(_MONETARY_AMOUNT_PATTERN.finditer(combined_user_text))
+    has_money = bool(money_matches)
     has_rate = bool(_PERCENT_RATE_PATTERN.search(combined_user_text))
     has_duration = bool(_DURATION_PATTERN.search(combined_user_text))
 
@@ -325,9 +405,55 @@ def _check_missing_calculator_slots(
     elif calculator_name == "calculate_savings_goal":
         if not has_money:
             missing.append("target_amount")
+        else:
+            # Guard against existing savings alone masking a missing target amount
+            # (e.g., "I have $5,000 in existing savings; how much do I need to save per month for 24 months?").
+            existing_matches = list(_EXISTING_SAVINGS_MONEY_PATTERN.finditer(combined_user_text))
+            has_explicit_target = bool(_EXPLICIT_TARGET_MONEY_PATTERN.search(combined_user_text))
+            if existing_matches and not has_explicit_target:
+                # Check if any monetary amount lies outside the existing-savings phrases.
+                non_existing_money = [
+                    m
+                    for m in money_matches
+                    if not any(
+                        em.start() <= m.start() and m.end() <= em.end()
+                        for em in existing_matches
+                    )
+                ]
+                if not non_existing_money:
+                    missing.append("target_amount")
         if not has_duration:
             missing.append("duration_months")
     return missing
+
+
+def _check_missing_slots_for_all_calculators(
+    detected_calcs: Sequence[str],
+    slot_source_text: str,
+) -> list[str]:
+    """Validate required numerical slots across EVERY detected calculator (single or multi-calc)."""
+    if not detected_calcs:
+        return []
+    if len(detected_calcs) == 1:
+        return _check_missing_calculator_slots(detected_calcs[0], slot_source_text)
+
+    clauses = [
+        clause.strip()
+        for clause in _MULTI_CALC_CLAUSE_SPLIT_PATTERN.split(slot_source_text)
+        if clause.strip()
+    ]
+    all_missing: list[str] = []
+    for calc_name in detected_calcs:
+        matching_clauses = [
+            clause
+            for clause in clauses
+            if calc_name in _detect_candidate_calculators(clause)
+        ]
+        target_text = " ".join(matching_clauses) if matching_clauses else slot_source_text
+        for field in _check_missing_calculator_slots(calc_name, target_text):
+            if field not in all_missing:
+                all_missing.append(field)
+    return all_missing
 
 
 def _split_combined_subtasks(query: str) -> tuple[str, str] | None:
@@ -636,6 +762,25 @@ class FinancialQueryRouter:
                     execution_budget=RoutingBudget(max_inference_requests=0),
                 )
 
+            # Multi-jurisdiction guard (FC-003): when both India and US are explicitly
+            # requested on a statutory tax query, preserve distinct applicability instead
+            # of mixing incompatible regimes or confusingly claiming jurisdiction is missing.
+            explicit_jurisdictions_in_query = _detect_explicit_jurisdictions(effective_tax_question)
+            if len(explicit_jurisdictions_in_query) > 1 and explicit_jurisdiction is None:
+                return RouteDecision(
+                    route=QueryRoute.UNSUPPORTED_REQUEST,
+                    reason_code="multi_jurisdiction_comparison_unsupported",
+                    explanation=(
+                        "Finance Copilot retrieves India ('in') and United States ('us') statutory "
+                        "tax rules separately so incompatible tax laws and tax years are never mixed. "
+                        "Please ask about one jurisdiction at a time."
+                    ),
+                    required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],
+                    requested_tax_or_financial_year=resolved_tax_year,
+                    used_conversation_context=is_tax_clarification_follow_up or used_history_for_jurisdiction,
+                    execution_budget=RoutingBudget(max_inference_requests=0),
+                )
+
             missing_tax_fields: list[str] = []
             if resolved_jurisdiction is None:
                 missing_tax_fields.append("jurisdiction")
@@ -723,7 +868,8 @@ class FinancialQueryRouter:
             )
 
         # ------------------------------------------------------------------
-        # Priority 4: Conflicting Currencies & Ambiguous Numerical Inputs
+        # Priority 4: Conflicting Numeric Currencies
+        #             (Ambiguous choice inputs checked ONLY on calculation intent!)
         # ------------------------------------------------------------------
         # Phase 5.1B: Use compound-aware numeric currency conflict detection so
         # `CAD $10,000` resolves cleanly to `CAD` and conceptual multi-currency prose
@@ -740,20 +886,6 @@ class FinancialQueryRouter:
                 required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],
                 missing_information=["single_consistent_currency"],
                 ambiguity_indicators=["mixed_currencies_detected", *currencies_found],
-                execution_budget=RoutingBudget(max_inference_requests=0),
-            )
-
-        if _AMBIGUOUS_NUMERIC_CHOICE_PATTERN.search(cleaned):
-            return RouteDecision(
-                route=QueryRoute.CLARIFICATION_REQUIRED,
-                reason_code="ambiguous_financial_inputs",
-                explanation=(
-                    "Detected conflicting or alternative numerical options in a calculation "
-                    "request; clarify which single scenario to calculate first."
-                ),
-                required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],
-                missing_information=["single_unambiguous_input_values"],
-                ambiguity_indicators=["alternative_numeric_values_detected"],
                 execution_budget=RoutingBudget(max_inference_requests=0),
             )
 
@@ -834,10 +966,9 @@ class FinancialQueryRouter:
                 else cleaned
             )
             primary_calc = detected_calcs[0]
-            missing_slots = _check_missing_calculator_slots(primary_calc, slot_source_text)
 
-            # Special guard: conceptual emergency-fund question ("How many months of expenses should
-            # an emergency fund cover?") has NO money amount -> route to KNOWLEDGE_RETRIEVAL, not calc!
+            # Special guard: conceptual emergency-fund or compound-interest questions lacking
+            # concrete money inputs route to KNOWLEDGE_RETRIEVAL instead of calculators.
             if (
                 primary_calc == "calculate_emergency_fund"
                 and not _MONETARY_AMOUNT_PATTERN.search(slot_source_text)
@@ -852,21 +983,47 @@ class FinancialQueryRouter:
                 and has_conceptual_ask
             ):
                 wants_calculation = False
-            elif missing_slots:
+            elif _AMBIGUOUS_NUMERIC_CHOICE_PATTERN.search(cleaned):
+                # Check ambiguous alternative numeric inputs ONLY on genuine calculation requests
+                # (never on conceptual comparisons like "difference between 5% or 8% return").
                 return RouteDecision(
                     route=QueryRoute.CLARIFICATION_REQUIRED,
-                    reason_code="missing_calculator_parameters",
+                    reason_code="ambiguous_financial_inputs",
                     explanation=(
-                        f"Calculation requires additional inputs for '{primary_calc}' "
-                        "so values are never invented."
+                        "Detected conflicting or alternative numerical options in a calculation "
+                        "request; clarify which single scenario to calculate first."
                     ),
                     required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],
                     detected_calculators=detected_calcs,
-                    jurisdiction_filter=resolved_jurisdiction,
-                    missing_information=missing_slots,
+                    missing_information=["single_unambiguous_input_values"],
+                    ambiguity_indicators=["alternative_numeric_values_detected"],
                     used_conversation_context=used_history_for_calc,
                     execution_budget=RoutingBudget(max_inference_requests=0),
                 )
+            else:
+                missing_slots = _check_missing_slots_for_all_calculators(
+                    detected_calcs, slot_source_text
+                )
+                if missing_slots:
+                    calc_label = (
+                        ", ".join(detected_calcs)
+                        if len(detected_calcs) > 1
+                        else f"'{primary_calc}'"
+                    )
+                    return RouteDecision(
+                        route=QueryRoute.CLARIFICATION_REQUIRED,
+                        reason_code="missing_calculator_parameters",
+                        explanation=(
+                            f"Calculation requires additional inputs for {calc_label} "
+                            "so values are never invented."
+                        ),
+                        required_capabilities=[RequiredCapability.NONE_DETERMINISTIC_RESPONSE],
+                        detected_calculators=detected_calcs,
+                        jurisdiction_filter=resolved_jurisdiction,
+                        missing_information=missing_slots,
+                        used_conversation_context=used_history_for_calc,
+                        execution_budget=RoutingBudget(max_inference_requests=0),
+                    )
 
         if wants_calculation and wants_knowledge_alongside_calc and combined_split is not None:
             calc_subquery, knowledge_subquery = combined_split
