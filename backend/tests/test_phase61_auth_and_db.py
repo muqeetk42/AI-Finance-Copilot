@@ -707,8 +707,16 @@ async def test_database_manager_session_scope_rolls_back_and_closes_on_exception
 
 
 def test_orm_schema_and_alembic_initial_migration_match_phase61_scope() -> None:
-    # Strictly two tables (`users` and `user_sessions`), no financial/billing tables yet.
-    assert set(Base.metadata.tables.keys()) == {"users", "user_sessions"}
+    # Phase 6.2 added four user-owned persistence tables alongside Phase 6.1's auth tables
+    # (no billing, subscription, or bank-transaction tables).
+    assert set(Base.metadata.tables.keys()) == {
+        "users",
+        "user_sessions",
+        "financial_profiles",
+        "financial_goals",
+        "conversations",
+        "messages",
+    }
 
     users_table = Base.metadata.tables["users"]
     sessions_table = Base.metadata.tables["user_sessions"]

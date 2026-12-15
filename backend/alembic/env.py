@@ -25,7 +25,14 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.db.base import Base  # noqa: E402
-from app.db.models import User, UserSession  # noqa: F401, E402  (register ORM models)
+from app.db.models import (  # noqa: F401, E402  (register all ORM models)
+    Conversation,
+    FinancialGoal,
+    FinancialProfile,
+    Message,
+    User,
+    UserSession,
+)
 from app.db.session import normalize_async_database_url  # noqa: E402
 
 config = context.config
