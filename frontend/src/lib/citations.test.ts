@@ -167,3 +167,27 @@ test("parseSafeRichTextSegments preserves inline [S#] citation chips inside **bo
   assert.ok(boldTexts.includes("unrecognized [S99]"));
   assert.ok(boldTexts.includes("<script>x</script>"));
 });
+
+test("parseSafeRichTextSegments supports safe *italic* spans and inline citations without breaking math (FC-017)", () => {
+  const segments = parseSafeRichTextSegments(
+    "Consider *diversification over concentration [S1]* while 5 * 3 * 2 stays plain text alongside *<em>raw</em>*.",
+    ["S1"]
+  );
+
+  const italicSegments = segments.filter((seg) => seg.kind === "italic");
+  assert.equal(italicSegments.length, 2);
+  if (italicSegments[0].kind === "italic") {
+    assert.ok(Array.isArray(italicSegments[0].children));
+    const cited = (italicSegments[0].children ?? [])
+      .filter((child) => child.kind === "citation")
+      .map((child) => child.sourceId);
+    assert.deepEqual(cited, ["S1"]);
+  }
+  assert.equal(italicSegments[1].text, "<em>raw</em>");
+
+  const plainJoined = segments
+    .filter((seg) => seg.kind === "text")
+    .map((seg) => seg.text)
+    .join("");
+  assert.ok(plainJoined.includes("5 * 3 * 2"));
+});
