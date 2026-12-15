@@ -8,7 +8,9 @@ and evidence-only fallback flags while preserving every Phase 1–3.4B field unc
 """
 
 from datetime import datetime
+import re
 from typing import Any, Literal
+import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -173,9 +175,40 @@ class ChatRequest(BaseModel):
         max_length=MAX_HISTORY_ITEMS_ACCEPTED,
         description=(
             "Optional chronological list of prior completed `user` and `assistant` messages "
-            "(maximum 20 items accepted at API boundary; trimmed to configured context window)."
+            "(maximum 20 items accepted at API boundary; ignored when `conversation_id` is supplied "
+            "because the backend loads authoritative persisted history from PostgreSQL)."
         ),
     )
+    conversation_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Optional persisted conversation UUID owned by the authenticated user. When provided, "
+            "the backend resolves history authoritatively from PostgreSQL and persists the exchange."
+        ),
+    )
+    client_request_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="Optional client request identifier for duplicate-submission protection.",
+    )
+
+    @field_validator("client_request_id", mode="before")
+    @classmethod
+    def validate_client_request_id(cls, raw_id: Any) -> str | None:
+        """Accept only bounded safe request tokens for duplicate-write idempotency."""
+        if raw_id is None:
+            return None
+        if not isinstance(raw_id, str):
+            raise ValueError("client_request_id must be a string.")
+        cleaned = raw_id.strip()
+        if not cleaned:
+            return None
+        if not re.match(r"^[A-Za-z0-9_.:-]{1,64}$", cleaned):
+            raise ValueError(
+                "client_request_id must be 1-64 characters containing only letters, digits, '-', '_', '.', or ':'."
+            )
+        return cleaned
 
     @field_validator("message")
     @classmethod
@@ -618,6 +651,28 @@ class ChatResponse(BaseModel):
     knowledge_explanation_text: str | None = Field(
         default=None,
         description="On COMBINED turns, the grounded knowledge explanation to which knowledge citations apply.",
+    )
+
+    # --- Phase 6.2 Persisted Conversation & Transparent Personalization Fields ---
+    conversation_id: uuid.UUID | None = Field(
+        default=None,
+        description="Persisted conversation UUID when this turn is stored in PostgreSQL.",
+    )
+    message_id: uuid.UUID | None = Field(
+        default=None,
+        description="Persisted assistant message UUID when stored in PostgreSQL.",
+    )
+    personalization_used: bool = Field(
+        default=False,
+        description="True when saved financial profile or goal context informed this turn.",
+    )
+    personalization_fields_used: list[str] = Field(
+        default_factory=list,
+        description="Minimal list of saved profile/goal field names applied to this turn.",
+    )
+    personalization_notice: str | None = Field(
+        default=None,
+        description="Explicit user-facing disclosure when saved profile/goal values were used.",
     )
 
 

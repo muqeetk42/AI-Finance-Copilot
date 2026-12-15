@@ -597,6 +597,7 @@ class FinancialQueryRouter:
         conversation_history: Sequence[LLMMessage | Mapping[str, Any]] = (),
         explicit_jurisdiction: Jurisdiction | None = None,
         explicit_tax_year: str | None = None,
+        supplemental_slot_text: str | None = None,
     ) -> RouteDecision:
         """Analyze `question` + prior `user` turns and emit a structured `RouteDecision`."""
         cleaned = question.strip() if isinstance(question, str) else ""
@@ -946,8 +947,15 @@ class FinancialQueryRouter:
 
         # A calculation is genuinely requested when a calculator keyword matches AND either
         # explicit calculation action language OR concrete numbers (or follow-up update) appear.
+        cleaned_supplemental = (supplemental_slot_text or "").strip()
         wants_calculation = bool(
-            detected_calcs and (has_calc_action or has_numeric_signal or used_history_for_calc)
+            detected_calcs
+            and (
+                has_calc_action
+                or has_numeric_signal
+                or used_history_for_calc
+                or bool(cleaned_supplemental)
+            )
         )
 
         # Check whether the query ALSO asks a substantive conceptual / knowledge question.
@@ -969,10 +977,15 @@ class FinancialQueryRouter:
         )
 
         if wants_calculation:
-            slot_source_text = (
+            base_slot_text = (
                 f"{calc_context_blob} {cleaned}".strip()
                 if used_history_for_calc
                 else cleaned
+            )
+            slot_source_text = (
+                f"{cleaned_supplemental} {base_slot_text}".strip()
+                if cleaned_supplemental
+                else base_slot_text
             )
             primary_calc = detected_calcs[0]
 

@@ -674,6 +674,8 @@ class FinancialToolOrchestrator:
         *,
         conversation_history: Sequence[LLMMessage | Mapping[str, Any] | Any] = (),
         currency_context: CurrencyContext | None = None,
+        extra_system_context: str | None = None,
+        supplemental_profile_text: str | None = None,
     ) -> ToolOrchestrationResult:
         """Execute one bounded native tool-calling query (at most 2 LLM calls, 1 tool round)."""
         provider_name = self._provider.provider_name
@@ -739,6 +741,12 @@ class FinancialToolOrchestrator:
             *prepared_history,
             LLMToolConversationMessage(role="user", content=cleaned_user_message),
         ]
+        effective_system_prompt = (
+            f"{self._system_prompt}\n\n{extra_system_context.strip()}"
+            if extra_system_context and extra_system_context.strip()
+            else self._system_prompt
+        )
+        cleaned_supplemental_profile = (supplemental_profile_text or "").strip()
 
         aggregate_tokens = AggregateTokenUsage()
         total_latency_seconds = 0.0
@@ -750,7 +758,7 @@ class FinancialToolOrchestrator:
         inference_request_count += 1
         try:
             round_1_result = await self._provider.generate_with_tools(
-                system_prompt=self._system_prompt,
+                system_prompt=effective_system_prompt,
                 messages=internal_messages,
                 tools=exported_tool_schemas,
                 tool_choice="auto",
@@ -953,13 +961,22 @@ class FinancialToolOrchestrator:
             cleaned_user_message,
             prepared_history,
         )
+        # Saved profile snippets participate as lower-priority context AFTER explicit
+        # prompt values, allowing currency inheritance and input validation without override.
+        profile_augmented_prior_turns = (
+            [cleaned_supplemental_profile, *same_topic_prior_turns]
+            if cleaned_supplemental_profile
+            else same_topic_prior_turns
+        )
         resolved_currency = (
             currency_context
             if currency_context is not None
             else resolve_currency_for_calculation(
                 cleaned_user_message,
-                same_topic_prior_user_texts=same_topic_prior_turns,
-                allow_follow_up_inheritance=is_calc_follow_up,
+                same_topic_prior_user_texts=profile_augmented_prior_turns,
+                allow_follow_up_inheritance=bool(
+                    is_calc_follow_up or cleaned_supplemental_profile
+                ),
             )
         )
 
@@ -975,7 +992,7 @@ class FinancialToolOrchestrator:
                 tool_call.raw_arguments_json,
                 currency_context=resolved_currency,
                 user_message=cleaned_user_message,
-                same_topic_prior_user_texts=same_topic_prior_turns,
+                same_topic_prior_user_texts=profile_augmented_prior_turns,
             )
             executed_records.append(
                 ExecutedToolCallRecord(

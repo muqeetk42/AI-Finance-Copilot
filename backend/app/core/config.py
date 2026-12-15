@@ -226,8 +226,10 @@ class ApplicationSettings:
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.6.1"
-        self.current_phase: str = "Phase 6.1 - Database and Authentication"
+        self.application_version: str = "0.6.2"
+        self.current_phase: str = (
+            "Phase 6.2 - Financial Profiles, Persistent Conversations and Personalization"
+        )
 
         # Server environment and local host defaults.
         self.environment_name: str = os.getenv("APP_ENV", "development").strip()

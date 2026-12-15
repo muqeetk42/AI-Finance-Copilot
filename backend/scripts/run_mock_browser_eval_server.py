@@ -163,7 +163,15 @@ class BrowserEvalMockProvider(BaseLLMProvider):
         lowered = last_user.lower()
 
         if not has_tool_result:
-            if "emi" in lowered or "15,000" in lowered or "15000" in lowered:
+            if "emergency fund" in lowered and ("2500" in system_prompt or "2,500" in system_prompt):
+                tc = LLMToolCall(
+                    tool_call_id="ui_eval_ef_1",
+                    tool_name="calculate_emergency_fund",
+                    raw_arguments_json=(
+                        '{"essential_monthly_expenses":"2500.00","target_months":6,"existing_savings":"4000.00"}'
+                    ),
+                )
+            elif "emi" in lowered or "15,000" in lowered or "15000" in lowered:
                 tc = LLMToolCall(
                     tool_call_id="ui_eval_emi_1",
                     tool_name="calculate_loan_emi",
@@ -190,6 +198,22 @@ class BrowserEvalMockProvider(BaseLLMProvider):
                 latency_seconds=0.015,
                 token_usage=LLMTokenUsage(input_tokens=250, completion_tokens=30, total_tokens=280),
                 tool_calls=(tc,),
+            )
+
+        if "emergency fund" in lowered:
+            return LLMGenerationResult(
+                content=(
+                    "Based on your saved USD **2,500.00** monthly essential expenses and USD **4,000.00** "
+                    "existing liquid savings, a 6-month emergency fund target is USD **15,000.00** with a "
+                    "remaining funding gap of USD **11,000.00**."
+                ),
+                model_id=self.model_id,
+                provider=self.provider_name,
+                is_mock=False,
+                finish_reason="stop",
+                was_truncated=False,
+                latency_seconds=0.015,
+                token_usage=LLMTokenUsage(input_tokens=280, completion_tokens=45, total_tokens=325),
             )
 
         return LLMGenerationResult(

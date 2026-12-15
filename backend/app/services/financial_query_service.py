@@ -43,6 +43,7 @@ from app.llm.base import (
     LLMRateLimitInfo,
 )
 from app.services.grounded_answer_service import GroundedAnswerService
+from app.services.personalization import PersonalizationPlan
 from app.services.query_router import FinancialQueryRouter
 from app.services.route_models import (
     QueryRoute,
@@ -276,6 +277,18 @@ def _build_deterministic_unsupported_response(decision: RouteDecision) -> str:
     )
 
 
+def _map_saved_jurisdiction_hint(raw_jurisdiction: str | None) -> Jurisdiction | None:
+    """Map ONLY an explicitly stored user jurisdiction string (never currency) to Jurisdiction."""
+    if not raw_jurisdiction:
+        return None
+    normalized = raw_jurisdiction.strip().lower()
+    if normalized in {"india", "in", "republic of india"}:
+        return Jurisdiction.IN
+    if normalized in {"us", "usa", "u.s.", "u.s.a.", "united states", "united states of america"}:
+        return Jurisdiction.US
+    return None
+
+
 class FinancialQueryService:
     """Provider-independent coordinator delegating routed queries to specialized services.
 
@@ -330,10 +343,27 @@ class FinancialQueryService:
         allow_unknown_effective_dates: bool = False,
         top_k: int = 3,
         max_context_tokens: int = 650,
+        personalization_plan: PersonalizationPlan | None = None,
     ) -> RoutedQueryResult:
         """Route `question` deterministically and execute the appropriate existing service(s)."""
         start_time = time.perf_counter()
         active_as_of = as_of_date or date.today()
+        saved_jurisdiction = (
+            _map_saved_jurisdiction_hint(personalization_plan.explicit_jurisdiction_hint)
+            if personalization_plan is not None
+            else None
+        )
+        effective_jurisdiction = explicit_jurisdiction or saved_jurisdiction
+        supplemental_slot_text = (
+            personalization_plan.supplemental_slot_text
+            if personalization_plan is not None
+            else None
+        )
+        extra_llm_context = (
+            personalization_plan.llm_context_block
+            if personalization_plan is not None
+            else None
+        )
 
         def _elapsed_ms() -> float:
             return round((time.perf_counter() - start_time) * 1000.0, 3)
@@ -365,8 +395,9 @@ class FinancialQueryService:
         decision = self._router.route(
             question,
             conversation_history=sanitized_history,
-            explicit_jurisdiction=explicit_jurisdiction,
+            explicit_jurisdiction=effective_jurisdiction,
             explicit_tax_year=explicit_tax_year,
+            supplemental_slot_text=supplemental_slot_text,
         )
 
         # ------------------------------------------------------------------
@@ -400,10 +431,15 @@ class FinancialQueryService:
         # 2. DIRECT_LLM (<= 1 call, zero tool schemas, zero RAG)
         # ------------------------------------------------------------------
         if decision.route == QueryRoute.DIRECT_LLM:
+            effective_direct_prompt = (
+                f"{self._direct_system_prompt}\n\n{extra_llm_context}"
+                if extra_llm_context
+                else self._direct_system_prompt
+            )
             try:
                 llm_res = await self._llm_provider.generate_response(
                     user_message=question.strip(),
-                    system_prompt=self._direct_system_prompt,
+                    system_prompt=effective_direct_prompt,
                     conversation_history=sanitized_history,
                 )
             except LLMProviderError as err:
@@ -511,6 +547,8 @@ class FinancialQueryService:
             tool_res = await self._tool_orchestrator.run(
                 user_message=question.strip(),
                 conversation_history=sanitized_history,
+                extra_system_context=extra_llm_context,
+                supplemental_profile_text=supplemental_slot_text,
             )
             if tool_res.status == OrchestrationStatus.FAILED:
                 exec_status = "error"
@@ -665,6 +703,8 @@ class FinancialQueryService:
             calc_res = await self._single_call_tool_orchestrator.run(
                 user_message=calc_subquery,
                 conversation_history=sanitized_history,
+                extra_system_context=extra_llm_context,
+                supplemental_profile_text=supplemental_slot_text,
             )
             calc_calls = calc_res.inference_request_count
             calc_tokens = GroundedTokenUsage(

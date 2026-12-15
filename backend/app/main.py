@@ -6,6 +6,7 @@ OpenAPI contract, and translates validation/provider errors into clean JSON.
 """
 
 from contextlib import asynccontextmanager
+import copy
 import logging
 import math
 from typing import AsyncIterator
@@ -16,6 +17,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.auth_routes import auth_router
+from app.api.conversation_routes import conversation_router
+from app.api.profile_routes import profile_router
 from app.api.routes import api_router
 from app.auth.repository import AuthRepository, PostgresAuthRepository
 from app.auth.service import AuthService
@@ -24,6 +27,8 @@ from app.db.session import DatabaseManager
 from app.llm.base import LLMProviderError
 from app.schemas.chat import ErrorResponse
 from app.services.chat_service import ChatService
+from app.services.conversation_service import ConversationService
+from app.services.profile_service import ProfileService
 
 # Configure concise structured logging for operational visibility (never logs secrets).
 logging.basicConfig(
@@ -40,22 +45,38 @@ def create_application(
     database_manager: DatabaseManager | None = None,
     auth_repository: AuthRepository | None = None,
     auth_service: AuthService | None = None,
+    profile_service: ProfileService | None = None,
+    conversation_service: ConversationService | None = None,
 ) -> FastAPI:
     """Instantiate and configure the FastAPI ASGI application.
 
-    Accepting optional `settings`, `chat_service`, `auth_repository`, and `auth_service`
-    enables isolated offline tests without falling back silently to SQLite or mock
-    storage in production when PostgreSQL is unavailable.
+    Accepting optional `settings`, `chat_service`, `auth_repository`, and service
+    overrides enables isolated offline tests without falling back silently to SQLite
+    or mock storage in production when PostgreSQL is unavailable.
     """
     active_settings = settings or application_settings
     active_chat_service = chat_service or ChatService(settings=active_settings)
     active_db_manager = database_manager or DatabaseManager(settings=active_settings)
+
+    # When offline tests inject an in-memory auth repository without an isolated
+    # test `database_manager`, prevent profile/conversation services from touching `.env` DBs.
+    if auth_repository is not None and database_manager is None:
+        offline_settings = copy.copy(active_settings)
+        offline_settings.database_url = ""
+        persistence_db_manager = DatabaseManager(settings=offline_settings)
+    else:
+        persistence_db_manager = active_db_manager
+
     active_auth_repository: AuthRepository = auth_repository or PostgresAuthRepository(
         active_db_manager
     )
     active_auth_service = auth_service or AuthService(
         repository=active_auth_repository,
         settings=active_settings,
+    )
+    active_profile_service = profile_service or ProfileService(persistence_db_manager)
+    active_conversation_service = conversation_service or ConversationService(
+        persistence_db_manager
     )
 
     @asynccontextmanager
@@ -65,21 +86,24 @@ def create_application(
         app_instance.state.chat_service = active_chat_service
         app_instance.state.database_manager = active_db_manager
         app_instance.state.auth_service = active_auth_service
+        app_instance.state.profile_service = active_profile_service
+        app_instance.state.conversation_service = active_conversation_service
         try:
             yield
         finally:
             await active_chat_service.close()
+            await persistence_db_manager.dispose()
             await active_db_manager.dispose()
 
     fastapi_app = FastAPI(
         title=active_settings.application_name,
         version=active_settings.application_version,
         description=(
-            "Phase 6.1 backend API for Finance Copilot. Combines PostgreSQL-backed user "
-            "accounts and HttpOnly cookie authentication with stateless multi-turn conversation "
-            "context, swappable open-weight LLM integration (Groq or offline mock), bounded "
-            "native tool calling over five deterministic Python financial calculators, optional "
-            "deterministic financial query routing, and metadata-first local BM25 RAG."
+            "Phase 6.2 backend API for Finance Copilot. Combines PostgreSQL-backed user "
+            "accounts, financial profiles, financial goals, and persistent conversations with "
+            "scoped personalization, HttpOnly cookie authentication, swappable open-weight LLM "
+            "integration (Groq or offline mock), bounded native tool calling over five deterministic "
+            "Python financial calculators, deterministic financial query routing, and local BM25 RAG."
         ),
         lifespan=application_lifespan,
     )
@@ -89,6 +113,8 @@ def create_application(
     fastapi_app.state.chat_service = active_chat_service
     fastapi_app.state.database_manager = active_db_manager
     fastapi_app.state.auth_service = active_auth_service
+    fastapi_app.state.profile_service = active_profile_service
+    fastapi_app.state.conversation_service = active_conversation_service
 
     # Enable credentialed CORS strictly for explicit trusted origins, permitting `X-CSRF-Token`
     # and exposing `Retry-After` for login/AI rate-limit feedback.
@@ -96,7 +122,7 @@ def create_application(
         CORSMiddleware,
         allow_origins=active_settings.allowed_cors_origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Accept", "X-CSRF-Token"],
         expose_headers=["Retry-After"],
     )
@@ -166,6 +192,7 @@ def create_application(
         status_titles = {
             401: "Authentication Required",
             403: "Security Policy Rejected",
+            404: "Not Found",
             409: "Conflict",
             429: "Rate Limit Exceeded",
             503: "Service Unavailable",
@@ -198,9 +225,11 @@ def create_application(
             content=error_payload.model_dump(),
         )
 
-    # Register modular route handlers (`/health`, `/chat`, and `/auth/*`).
+    # Register modular route handlers (`/health`, `/chat`, `/auth/*`, `/profile`, `/goals`, `/conversations`).
     fastapi_app.include_router(api_router)
     fastapi_app.include_router(auth_router)
+    fastapi_app.include_router(profile_router)
+    fastapi_app.include_router(conversation_router)
 
     return fastapi_app
 

@@ -77,6 +77,7 @@ from app.services.financial_query_service import (
     check_direct_response_safety,
 )
 from app.services.grounded_answer_service import GroundedAnswerService
+from app.services.personalization import PersonalizationPlan
 from app.services.query_router import FinancialQueryRouter
 from app.services.route_models import QueryRoute, RoutedQueryResult
 from app.services.tool_orchestrator import (
@@ -1127,16 +1128,116 @@ class ChatService:
             knowledge_explanation_text=knowledge_explanation_text,
         )
 
+    @staticmethod
+    def _attach_personalization_metadata(
+        response: ChatResponse,
+        personalization_plan: PersonalizationPlan | None,
+    ) -> ChatResponse:
+        """Attach transparent personalization provenance without modifying calculator/RAG outputs."""
+        if personalization_plan is None or not personalization_plan.used:
+            return response
+        return response.model_copy(
+            update={
+                "personalization_used": True,
+                "personalization_fields_used": list(personalization_plan.fields_used),
+                "personalization_notice": personalization_plan.disclosure_notice,
+            }
+        )
+
+    def _build_deterministic_personalization_response(
+        self,
+        *,
+        reply_text: str,
+        personalization_plan: PersonalizationPlan,
+        context_messages_used: int,
+        is_clarification: bool,
+    ) -> ChatResponse:
+        """Return a zero-inference deterministic response for personalization clarification or cashflow."""
+        active_policy: KnowledgePolicyLiteral = (
+            "development_preview"
+            if self._settings.knowledge_retrieval_policy == "development_preview"
+            else "strict"
+        )
+        return ChatResponse(
+            reply=reply_text,
+            is_mock=self._settings.llm_provider == "mock",
+            disclaimer=FINANCIAL_SAFETY_DISCLAIMER,
+            timestamp=datetime.now(timezone.utc),
+            provider=self._settings.llm_provider,
+            model=self._settings.groq_model if self._settings.llm_provider == "groq" else "mock-offline-v1",
+            finish_reason="stop",
+            was_truncated=False,
+            truncation_notice=None,
+            latency_seconds=0.0,
+            usage=TokenUsageResponse(input_tokens=0, completion_tokens=0, total_tokens=0),
+            context_messages_used=context_messages_used,
+            tools_enabled=self._settings.enable_financial_tools,
+            orchestration_status=(
+                "clarification_required" if is_clarification else "completed_deterministic_personalization"
+            ),
+            calculations=[],
+            failed_tool_calls=[],
+            explanation_status="clarification_required" if is_clarification else "deterministic_fallback",
+            explanation_source="deterministic_router",
+            explanation_notice=None,
+            explanation_is_verified=False,
+            inputs_are_verified=False,
+            deterministic_summary=None if is_clarification else reply_text,
+            inference_request_count=0,
+            tool_rounds_executed=0,
+            rate_limit_info=None,
+            intelligent_routing_enabled=self._settings.enable_intelligent_routing,
+            knowledge_retrieval_enabled=self._settings.effective_knowledge_retrieval_enabled,
+            query_route="clarification_required" if is_clarification else "direct_llm",
+            routing_reason_code=(
+                "personalization_missing_or_conflicting_inputs"
+                if is_clarification
+                else "deterministic_profile_cashflow_breakdown"
+            ),
+            retrieval_policy=active_policy,
+            missing_information_fields=(
+                list(personalization_plan.missing_fields) if is_clarification else []
+            ),
+            clarification_reason=(
+                "Saved financial profile context contained conflicting currency or unknown fields."
+                if is_clarification
+                else None
+            ),
+            personalization_used=personalization_plan.used,
+            personalization_fields_used=list(personalization_plan.fields_used),
+            personalization_notice=personalization_plan.disclosure_notice,
+        )
+
     async def generate_chat_response(
         self,
         user_message: str,
         conversation_history: Sequence[ConversationHistoryMessage] = (),
+        *,
+        personalization_plan: PersonalizationPlan | None = None,
     ) -> ChatResponse:
         """Generate a validated ChatResponse using bounded multi-turn context, routing, tools, or RAG."""
         prepared_history = self.prepare_context_history(
             user_message=user_message,
             raw_history=conversation_history,
         )
+
+        # Deterministic zero-LLM short-circuits for missing/conflicting saved profile data
+        # or exact net monthly cash-flow subtraction without double-counting debt.
+        if personalization_plan is not None:
+            if personalization_plan.conflict_or_missing_clarification is not None:
+                return self._build_deterministic_personalization_response(
+                    reply_text=personalization_plan.conflict_or_missing_clarification,
+                    personalization_plan=personalization_plan,
+                    context_messages_used=len(prepared_history),
+                    is_clarification=True,
+                )
+            if personalization_plan.deterministic_cashflow_reply is not None:
+                return self._build_deterministic_personalization_response(
+                    reply_text=personalization_plan.deterministic_cashflow_reply,
+                    personalization_plan=personalization_plan,
+                    context_messages_used=len(prepared_history),
+                    is_clarification=False,
+                )
 
         # Path 0 (Phase 4.5 Opt-In): Deterministic Query Routing + Tools + Grounded Local RAG.
         if self._settings.enable_intelligent_routing:
@@ -1152,10 +1253,14 @@ class ChatService:
                 conversation_history=prepared_history,
                 retrieval_policy=active_policy,
                 as_of_date=self._as_of_date,
+                personalization_plan=personalization_plan,
             )
-            chat_response = self._map_routed_result_to_chat_response(
-                routed=routed_result,
-                context_messages_used=len(prepared_history),
+            chat_response = self._attach_personalization_metadata(
+                self._map_routed_result_to_chat_response(
+                    routed=routed_result,
+                    context_messages_used=len(prepared_history),
+                ),
+                personalization_plan,
             )
             logger.info(
                 "Routed chat turn finished | route=%s reason=%s policy=%s retrieval=%s "
@@ -1183,12 +1288,25 @@ class ChatService:
             orchestration_result = await orchestrator.run(
                 user_message=user_message,
                 conversation_history=prepared_history,
+                extra_system_context=(
+                    personalization_plan.llm_context_block
+                    if personalization_plan is not None
+                    else None
+                ),
+                supplemental_profile_text=(
+                    personalization_plan.supplemental_slot_text
+                    if personalization_plan is not None
+                    else None
+                ),
             )
 
-            chat_response = self._map_orchestration_to_chat_response(
-                orchestration=orchestration_result,
-                context_messages_used=len(prepared_history),
-                user_message=user_message,
+            chat_response = self._attach_personalization_metadata(
+                self._map_orchestration_to_chat_response(
+                    orchestration=orchestration_result,
+                    context_messages_used=len(prepared_history),
+                    user_message=user_message,
+                ),
+                personalization_plan,
             )
 
             logger.info(
@@ -1214,9 +1332,14 @@ class ChatService:
 
         # Path B: Financial tools disabled (`ENABLE_FINANCIAL_TOOLS=false`) -> Phase 2.4 direct mode.
         provider = self._get_or_create_provider()
+        direct_prompt = (
+            f"{FINANCIAL_COPILOT_SYSTEM_PROMPT}\n\n{personalization_plan.llm_context_block}"
+            if (personalization_plan is not None and personalization_plan.llm_context_block)
+            else FINANCIAL_COPILOT_SYSTEM_PROMPT
+        )
         generation_result = await provider.generate_response(
             user_message=user_message,
-            system_prompt=FINANCIAL_COPILOT_SYSTEM_PROMPT,
+            system_prompt=direct_prompt,
             conversation_history=prepared_history,
         )
 
@@ -1268,41 +1391,44 @@ class ChatService:
             else ("mock" if generation_result.is_mock else "llm")
         )
 
-        return ChatResponse(
-            reply=final_direct_reply,
-            is_mock=generation_result.is_mock,
-            disclaimer=FINANCIAL_SAFETY_DISCLAIMER,
-            timestamp=datetime.now(timezone.utc),
-            provider=generation_result.provider,
-            model=generation_result.model_id,
-            finish_reason=generation_result.finish_reason,
-            was_truncated=generation_result.was_truncated,
-            truncation_notice=truncation_notice,
-            latency_seconds=generation_result.latency_seconds,
-            usage=TokenUsageResponse(
-                input_tokens=generation_result.token_usage.input_tokens,
-                completion_tokens=generation_result.token_usage.completion_tokens,
-                total_tokens=generation_result.token_usage.total_tokens,
+        return self._attach_personalization_metadata(
+            ChatResponse(
+                reply=final_direct_reply,
+                is_mock=generation_result.is_mock,
+                disclaimer=FINANCIAL_SAFETY_DISCLAIMER,
+                timestamp=datetime.now(timezone.utc),
+                provider=generation_result.provider,
+                model=generation_result.model_id,
+                finish_reason=generation_result.finish_reason,
+                was_truncated=generation_result.was_truncated,
+                truncation_notice=truncation_notice,
+                latency_seconds=generation_result.latency_seconds,
+                usage=TokenUsageResponse(
+                    input_tokens=generation_result.token_usage.input_tokens,
+                    completion_tokens=generation_result.token_usage.completion_tokens,
+                    total_tokens=generation_result.token_usage.total_tokens,
+                ),
+                context_messages_used=len(prepared_history),
+                tools_enabled=False,
+                orchestration_status="tools_disabled",
+                calculations=[],
+                failed_tool_calls=[],
+                explanation_status=direct_status,
+                explanation_source=direct_source,
+                explanation_notice=direct_notice,
+                explanation_is_verified=False,
+                inputs_are_verified=False,
+                deterministic_summary=None,
+                inference_request_count=1,
+                tool_rounds_executed=0,
+                rate_limit_info=None,
+                calculator_verification_status=(
+                    "verification_failed_fallback_applied"
+                    if direct_safety_code == "unsupported_calculator_execution_claim"
+                    else None
+                ),
             ),
-            context_messages_used=len(prepared_history),
-            tools_enabled=False,
-            orchestration_status="tools_disabled",
-            calculations=[],
-            failed_tool_calls=[],
-            explanation_status=direct_status,
-            explanation_source=direct_source,
-            explanation_notice=direct_notice,
-            explanation_is_verified=False,
-            inputs_are_verified=False,
-            deterministic_summary=None,
-            inference_request_count=1,
-            tool_rounds_executed=0,
-            rate_limit_info=None,
-            calculator_verification_status=(
-                "verification_failed_fallback_applied"
-                if direct_safety_code == "unsupported_calculator_execution_claim"
-                else None
-            ),
+            personalization_plan,
         )
 
     async def close(self) -> None:
