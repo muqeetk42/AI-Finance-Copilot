@@ -1,26 +1,25 @@
 /* ============================================================================
- * Scoped Component Styles — KnowledgeSources (Phase 4.5)
- * Clean, authoritative citation cards kept visually distinct from AI prose
- * and deterministic CalculationCard boxes.
+ * Scoped Component Styles — KnowledgeSources (Phase 6.3 Charcoal & Gold)
+ * Preserves governance and unreviewed preview warnings with zero green accents.
  * ============================================================================ */
 
 .container {
   width: 100%;
   margin-top: 0.65rem;
-  background-color: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-left: 4px solid #1d4ed8;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--accent-gold);
   border-radius: 10px;
   padding: 0.85rem 0.95rem;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-subtle);
 }
 
 .previewContainer {
-  border-left-color: #d97706;
+  border-left-color: var(--accent-gold-hover);
 }
 
 .fallbackContainer {
-  border-left-color: #0f766e;
+  border-left-color: var(--accent-gold-muted);
 }
 
 .header {
@@ -47,53 +46,53 @@
 }
 
 .countBadge {
-  padding: 0.1rem 0.48rem;
+  padding: 0.1rem 0.5rem;
   font-size: 0.68rem;
   font-weight: 600;
   border-radius: 999px;
-  background-color: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
 }
 
 .policyBadgeStrict {
-  padding: 0.1rem 0.5rem;
+  padding: 0.1rem 0.52rem;
   font-size: 0.68rem;
   font-weight: 700;
   border-radius: 999px;
-  background-color: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
+  background-color: var(--color-gold-tint);
+  color: var(--accent-gold-hover);
+  border: 1px solid var(--color-gold-border);
 }
 
 .policyBadgePreview {
-  padding: 0.1rem 0.5rem;
+  padding: 0.1rem 0.52rem;
   font-size: 0.68rem;
   font-weight: 700;
   border-radius: 999px;
-  background-color: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fcd34d;
+  background-color: var(--nav-selected-bg);
+  color: var(--accent-gold-hover);
+  border: 1px solid var(--accent-gold);
 }
 
 .warningBanner {
-  margin: 0 0 0.55rem 0;
-  padding: 0.5rem 0.7rem;
+  margin: 0 0 0.55rem;
+  padding: 0.52rem 0.72rem;
   border-radius: 7px;
   font-size: 0.76rem;
   line-height: 1.4;
 }
 
 .previewBanner {
-  background-color: #fffbeb;
-  border: 1px solid #fde68a;
-  color: #92400e;
+  background-color: var(--nav-selected-bg);
+  border: 1px solid var(--accent-gold-muted);
+  color: var(--accent-gold-hover);
 }
 
 .historicalBanner {
-  background-color: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #9a3412;
+  background-color: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-text);
 }
 
 .sourceList {
@@ -103,10 +102,10 @@
 }
 
 .sourceCard {
-  padding: 0.68rem 0.78rem;
+  padding: 0.7rem 0.8rem;
   border-radius: 8px;
-  background-color: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
 }
 
 .sourceTopRow {
@@ -132,9 +131,9 @@
   border-radius: 5px;
   font-size: 0.72rem;
   font-weight: 700;
-  background-color: #dbeafe;
-  color: #1e40af;
-  border: 1px solid #93c5fd;
+  background-color: var(--nav-selected-bg);
+  color: var(--accent-gold-hover);
+  border: 1px solid var(--color-gold-border);
 }
 
 .sourceTitle {
@@ -151,33 +150,33 @@
 .citedCountTag {
   font-size: 0.68rem;
   font-weight: 600;
-  padding: 0.08rem 0.42rem;
+  padding: 0.08rem 0.46rem;
   border-radius: 999px;
-  background-color: #f0fdf4;
-  color: #166534;
-  border: 1px solid #bbf7d0;
+  background-color: var(--color-gold-tint);
+  color: var(--accent-gold-hover);
+  border: 1px solid var(--color-gold-border);
 }
 
 .uncitedTag {
   font-size: 0.68rem;
   font-weight: 600;
-  padding: 0.08rem 0.42rem;
+  padding: 0.08rem 0.46rem;
   border-radius: 999px;
-  background-color: #f1f5f9;
-  color: #475569;
-  border: 1px solid #cbd5e1;
+  background-color: var(--color-neutral-tint);
+  color: var(--text-secondary);
+  border: 1px solid var(--color-neutral-border);
 }
 
 .publisherRow {
   font-size: 0.77rem;
   color: var(--text-secondary);
-  margin: 0 0 0.3rem 0;
+  margin: 0 0 0.28rem;
 }
 
 .sectionRow {
   font-size: 0.74rem;
   color: var(--text-muted);
-  margin: 0 0 0.42rem 0;
+  margin: 0 0 0.42rem;
 }
 
 .metaChipsRow {
@@ -191,42 +190,42 @@
   font-size: 0.69rem;
   padding: 0.1rem 0.45rem;
   border-radius: 5px;
-  background-color: #ffffff;
-  color: #334155;
-  border: 1px solid #cbd5e1;
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
 }
 
 .unreviewedChip {
-  background-color: #fffbeb;
-  color: #92400e;
-  border-color: #fcd34d;
+  background-color: var(--nav-selected-bg);
+  color: var(--accent-gold-hover);
+  border-color: var(--accent-gold-muted);
   font-weight: 600;
 }
 
 .historicalChip {
-  background-color: #fff7ed;
-  color: #9a3412;
-  border-color: #fdba74;
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger-text);
+  border-color: var(--color-danger-border);
   font-weight: 600;
 }
 
 .freshnessWarning {
   margin: 0.35rem 0;
-  padding: 0.4rem 0.55rem;
+  padding: 0.42rem 0.58rem;
   border-radius: 6px;
-  background-color: #fff7ed;
-  border: 1px solid #fed7aa;
-  color: #9a3412;
+  background-color: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-text);
   font-size: 0.73rem;
   line-height: 1.38;
 }
 
 .excerptBlock {
   margin: 0.42rem 0;
-  padding: 0.45rem 0.6rem;
+  padding: 0.48rem 0.62rem;
   border-radius: 6px;
-  background-color: #ffffff;
-  border: 1px solid #e2e8f0;
+  background-color: var(--bg-main);
+  border: 1px solid var(--border-subtle);
   font-size: 0.76rem;
   color: var(--text-primary);
   white-space: pre-wrap;
@@ -239,18 +238,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.4rem;
-  margin-top: 0.3rem;
+  margin-top: 0.32rem;
 }
 
 .canonicalLink {
   font-size: 0.75rem;
   font-weight: 600;
-  color: #1d4ed8;
+  color: var(--accent-gold);
   text-decoration: none;
   word-break: break-all;
 }
 
 .canonicalLink:hover {
+  color: var(--accent-gold-hover);
   text-decoration: underline;
 }
 
@@ -268,14 +268,15 @@
 .additionalSummary {
   cursor: pointer;
   font-weight: 600;
+  color: var(--accent-gold);
   user-select: none;
   margin-bottom: 0.4rem;
 }
 
 .honestyFooter {
-  margin: 0.6rem 0 0 0;
+  margin: 0.6rem 0 0;
   padding-top: 0.5rem;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--border-subtle);
   font-size: 0.71rem;
   color: var(--text-muted);
   line-height: 1.4;
@@ -283,7 +284,7 @@
 
 @media (max-width: 640px) {
   .container {
-    padding: 0.7rem 0.75rem;
+    padding: 0.72rem 0.78rem;
   }
 
   .sourceCard {

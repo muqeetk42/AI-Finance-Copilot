@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import React, { FormEvent, useEffect, useState } from "react";
 
+import BrandMark from "@/components/BrandMark";
 import {
   fetchCurrentSession,
   loginAccount,
@@ -121,7 +122,10 @@ export default function AuthForm({ mode }: AuthFormProps): React.JSX.Element {
         aria-labelledby="auth-page-heading"
       >
         <header className={styles.cardHeader}>
-          <span className={styles.brandBadge}>Finance Copilot · V1.0 Accounts</span>
+          <div className={styles.brandRow}>
+            <BrandMark size={30} />
+            <span className={styles.brandBadge}>Finance Copilot · V1.0</span>
+          </div>
           <h1 id="auth-page-heading" className={styles.title}>
             {isRegister ? "Create your account" : "Sign in to Finance Copilot"}
           </h1>

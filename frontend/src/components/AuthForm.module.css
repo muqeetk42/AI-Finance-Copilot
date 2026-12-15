@@ -1,6 +1,5 @@
 /* ============================================================================
- * Scoped Styles — AuthForm (/login and /register)
- * Clean, responsive layout matching Finance Copilot's palette from mobile to desktop.
+ * Scoped Styles — AuthForm (/login and /register, Phase 6.3 Charcoal & Gold)
  * ============================================================================ */
 
 .pageContainer {
@@ -9,70 +8,78 @@
   align-items: center;
   min-height: 100dvh;
   padding: 1.5rem 1rem;
-  background-color: var(--bg-page);
+  background-color: var(--bg-main);
 }
 
 .authCard {
   width: 100%;
   max-width: 440px;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-light);
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
   border-radius: 14px;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
-  padding: 1.75rem 1.5rem;
+  box-shadow: var(--shadow-subtle);
+  padding: 1.85rem 1.65rem;
 }
 
 .cardHeader {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
-  margin-bottom: 1.25rem;
+  gap: 0.55rem;
+  margin-bottom: 1.35rem;
+}
+
+.brandRow {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
 }
 
 .brandBadge {
   display: inline-flex;
-  align-self: flex-start;
-  padding: 0.2rem 0.6rem;
-  font-size: 0.74rem;
+  align-items: center;
+  padding: 0.2rem 0.62rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  color: #1d4ed8;
-  background-color: #eff6ff;
-  border: 1px solid #bfdbfe;
+  letter-spacing: 0.02em;
+  color: var(--accent-gold);
+  background-color: var(--color-gold-tint);
+  border: 1px solid var(--color-gold-border);
   border-radius: 999px;
 }
 
 .title {
   margin: 0;
-  font-size: 1.35rem;
+  font-size: 1.38rem;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .subtitle {
   margin: 0;
   font-size: 0.88rem;
   color: var(--text-secondary);
+  line-height: 1.45;
 }
 
 .infoBanner {
   margin-bottom: 1rem;
-  padding: 0.7rem 0.9rem;
+  padding: 0.72rem 0.9rem;
   border-radius: 8px;
-  background-color: #fffbeb;
-  border: 1px solid #fcd34d;
-  color: #92400e;
-  font-size: 0.86rem;
+  background-color: var(--nav-selected-bg);
+  border: 1px solid var(--accent-gold-muted);
+  color: var(--accent-gold-hover);
+  font-size: 0.85rem;
 }
 
 .errorBanner {
   margin-bottom: 1rem;
-  padding: 0.7rem 0.9rem;
+  padding: 0.72rem 0.9rem;
   border-radius: 8px;
-  background-color: var(--error-bg);
-  border: 1px solid var(--error-border);
-  color: var(--error-text);
-  font-size: 0.86rem;
+  background-color: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-text);
+  font-size: 0.85rem;
 }
 
 .form {
@@ -84,11 +91,11 @@
 .fieldGroup {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.38rem;
 }
 
 .label {
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -106,80 +113,79 @@
   font-size: 0.94rem;
   font-family: inherit;
   color: var(--text-primary);
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-light);
+  background-color: var(--bg-main);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.input::placeholder {
+  color: var(--text-muted);
 }
 
 .input:focus-visible {
-  border-color: var(--border-focus);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  border-color: var(--accent-gold);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .input:disabled {
-  background-color: var(--bg-subtle);
+  background-color: var(--bg-elevated);
+  opacity: 0.65;
   cursor: not-allowed;
 }
 
 .toggleVisibilityButton {
   flex-shrink: 0;
-  padding: 0 0.78rem;
-  font-size: 0.82rem;
+  padding: 0 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-secondary);
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border-light);
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   cursor: pointer;
 }
 
 .toggleVisibilityButton:hover:not(:disabled) {
-  background-color: #e2e8f0;
-  color: var(--text-primary);
-}
-
-.toggleVisibilityButton:focus-visible,
-.submitButton:focus-visible,
-.switchLink:focus-visible {
-  outline: 2px solid var(--border-focus);
-  outline-offset: 2px;
+  color: var(--accent-gold-hover);
+  border-color: var(--accent-gold-muted);
 }
 
 .helperText {
-  margin: 0.1rem 0 0 0;
-  font-size: 0.77rem;
+  margin: 0.1rem 0 0;
+  font-size: 0.76rem;
   color: var(--text-muted);
 }
 
 .submitButton {
   margin-top: 0.25rem;
   width: 100%;
-  padding: 0.75rem 1rem;
+  padding: 0.78rem 1rem;
   font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--text-inverse);
-  background-color: var(--accent-primary);
-  border: none;
+  font-weight: 700;
+  color: var(--text-on-gold);
+  background-color: var(--accent-gold);
+  border: 1px solid var(--accent-gold);
   border-radius: 8px;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .submitButton:hover:not(:disabled) {
-  background-color: var(--accent-primary-hover);
+  background-color: var(--accent-gold-hover);
+  border-color: var(--accent-gold-hover);
 }
 
 .submitButton:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .cardFooter {
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border-light);
+  margin-top: 1.35rem;
+  padding-top: 1.05rem;
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -193,12 +199,13 @@
 }
 
 .switchLink {
-  color: var(--accent-primary);
+  color: var(--accent-gold);
   font-weight: 600;
   text-decoration: none;
 }
 
 .switchLink:hover {
+  color: var(--accent-gold-hover);
   text-decoration: underline;
 }
 
@@ -210,10 +217,10 @@
 
 @media (max-width: 480px) {
   .pageContainer {
-    padding: 0.75rem;
+    padding: 0.85rem;
   }
 
   .authCard {
-    padding: 1.25rem 1rem;
+    padding: 1.35rem 1.1rem;
   }
 }

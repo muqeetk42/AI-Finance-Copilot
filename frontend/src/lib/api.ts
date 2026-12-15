@@ -23,6 +23,7 @@ import type {
   ConversationMessageCreatePayload,
   ConversationSummaryPayload,
 } from "../types/conversations";
+import type { DashboardSummaryPayload } from "../types/dashboard";
 import type {
   FinancialGoalCreatePayload,
   FinancialGoalListResponse,
@@ -396,6 +397,16 @@ export async function sendChatMessage(
     body: requestBody,
     signal,
     timeoutMs,
+  });
+}
+
+/** Read the authenticated user's deterministic Financial Dashboard summary (`GET /dashboard`). */
+export async function fetchDashboardSummary(
+  signal?: AbortSignal
+): Promise<DashboardSummaryPayload> {
+  return authorizedJsonRequest<DashboardSummaryPayload>("/dashboard", {
+    method: "GET",
+    signal,
   });
 }
 

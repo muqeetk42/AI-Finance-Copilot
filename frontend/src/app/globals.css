@@ -1,28 +1,68 @@
 /* ============================================================================
- * Global Base Styles — Finance Copilot
- * Clean, high-contrast neutral palette designed for financial readability.
+ * Global Theme Tokens & Base Styles — Finance Copilot (Phase 6.3)
+ * Premium Charcoal-Black & Champagne-Gold palette (zero green accents).
  * ============================================================================ */
 
 :root {
-  --bg-page: #f4f6f9;
-  --bg-surface: #ffffff;
-  --bg-subtle: #f8fafc;
-  --bg-user-bubble: #0f172a;
-  --bg-assistant-bubble: #f1f5f9;
-  --border-light: #e2e8f0;
-  --border-focus: #2563eb;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
-  --text-inverse: #ffffff;
-  --accent-primary: #1d4ed8;
-  --accent-primary-hover: #1e40af;
-  --badge-mock-bg: #fef3c7;
-  --badge-mock-text: #92400e;
-  --badge-mock-border: #fde68a;
-  --error-bg: #fef2f2;
-  --error-border: #fecaca;
-  --error-text: #991b1b;
+  color-scheme: dark;
+
+  /* Core Charcoal Surfaces */
+  --bg-main: #121212;
+  --bg-sidebar: #1c1c1c;
+  --bg-card: #242424;
+  --bg-elevated: #2c2c2c;
+  --bg-subtle: #181818;
+  --border-subtle: #333333;
+  --border-strong: #444444;
+
+  /* Champagne-Gold Accent Palette */
+  --accent-gold: #c9b68e;
+  --accent-gold-hover: #e3c98a;
+  --accent-gold-muted: #8c7956;
+  --nav-selected-bg: #302a21;
+  --text-on-gold: #121212;
+
+  /* Typography Hierarchy */
+  --text-primary: #f5f5f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #858585;
+
+  /* Semantic Status & Accessible Tints */
+  --color-gold-tint: rgba(201, 182, 142, 0.12);
+  --color-gold-tint-strong: rgba(201, 182, 142, 0.2);
+  --color-gold-border: rgba(201, 182, 142, 0.36);
+
+  --color-danger: #ef4444;
+  --color-danger-text: #fca5a5;
+  --color-danger-bg: rgba(239, 68, 68, 0.12);
+  --color-danger-border: rgba(239, 68, 68, 0.4);
+
+  --color-neutral-tint: rgba(161, 161, 170, 0.12);
+  --color-neutral-border: rgba(161, 161, 170, 0.28);
+
+  --focus-ring: #e3c98a;
+
+  /* Bubble & Elevation Surfaces */
+  --bg-user-bubble: #302a21;
+  --border-user-bubble: rgba(201, 182, 142, 0.42);
+  --bg-assistant-bubble: #242424;
+  --shadow-subtle: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 18px 48px rgba(0, 0, 0, 0.65);
+
+  /* Backward-compatible variable aliases mapped strictly onto Charcoal-Gold */
+  --bg-page: var(--bg-main);
+  --bg-surface: var(--bg-card);
+  --border-light: var(--border-subtle);
+  --border-focus: var(--focus-ring);
+  --text-inverse: var(--text-on-gold);
+  --accent-primary: var(--accent-gold);
+  --accent-primary-hover: var(--accent-gold-hover);
+  --badge-mock-bg: var(--color-gold-tint);
+  --badge-mock-text: var(--accent-gold);
+  --badge-mock-border: var(--color-gold-border);
+  --error-bg: var(--color-danger-bg);
+  --error-border: var(--color-danger-border);
+  --error-text: var(--color-danger-text);
 }
 
 *,
@@ -36,10 +76,32 @@ body {
   margin: 0;
   padding: 0;
   min-height: 100%;
-  background-color: var(--bg-page);
+  background-color: var(--bg-main);
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: var(--color-gold-tint-strong);
+  color: var(--text-primary);
+}
+
+/* Consistent visible keyboard focus ring throughout all interactive controls */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Subtle dark scrollbars compatible with modern Chromium/Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }

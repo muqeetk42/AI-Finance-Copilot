@@ -1,26 +1,40 @@
 "use client";
 
 /**
- * Responsive persistent conversation sidebar (desktop dock + mobile slide-over drawer).
- * Supports listing, opening, creating, renaming, and deleting user-owned conversations.
+ * Unified authenticated application sidebar & mobile drawer (Phase 6.3).
+ *
+ * Provides consistent navigation between Dashboard Overview, AI Chat, Financial Goals,
+ * Financial Profile, Account Settings, persisted Conversation History (open, create,
+ * rename, delete with confirmation), and account Log out.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
+import BrandMark from "@/components/BrandMark";
+import type { AuthUser } from "@/types/auth";
 import type { ConversationSummaryPayload } from "@/types/conversations";
 import styles from "./ConversationSidebar.module.css";
 
+export type WorkspacePrimaryView = "dashboard" | "chat";
+
 interface ConversationSidebarProps {
+  currentUser: AuthUser;
+  activeView: WorkspacePrimaryView;
   conversations: readonly ConversationSummaryPayload[];
   activeConversationId: string | null;
   isLoading: boolean;
   isBusy: boolean;
+  isLoggingOut: boolean;
   isMobileOpen: boolean;
+  isPersonalizationEnabled: boolean;
   onCloseMobile: () => void;
+  onSelectView: (view: WorkspacePrimaryView) => void;
+  onOpenProfileTab: (tab: "profile" | "goals" | "account") => void;
   onNewConversation: () => void;
   onSelectConversation: (conversationId: string) => void;
   onRenameConversation: (conversationId: string, newTitle: string) => Promise<void>;
   onDeleteConversation: (conversationId: string) => Promise<void>;
+  onLogout: () => void;
 }
 
 function formatConversationDate(isoDate: string): string {
@@ -35,27 +49,36 @@ function formatConversationDate(isoDate: string): string {
 }
 
 export default function ConversationSidebar({
+  currentUser,
+  activeView,
   conversations,
   activeConversationId,
   isLoading,
   isBusy,
+  isLoggingOut,
   isMobileOpen,
+  isPersonalizationEnabled,
   onCloseMobile,
+  onSelectView,
+  onOpenProfileTab,
   onNewConversation,
   onSelectConversation,
   onRenameConversation,
   onDeleteConversation,
+  onLogout,
 }: ConversationSidebarProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<string>("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
+  const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!isMobileOpen) {
       return;
     }
+    mobileCloseBtnRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         onCloseMobile();
@@ -112,34 +135,124 @@ export default function ConversationSidebar({
       )}
 
       <aside
-        aria-label="Saved Conversations"
+        aria-label="Application Navigation and Conversations"
         className={`${styles.sidebar} ${
           isMobileOpen ? styles.sidebarMobileOpen : ""
         }`}
       >
-        <div className={styles.sidebarHeader}>
-          <h2 className={styles.sidebarTitle}>Conversations</h2>
-          <div className={styles.sidebarHeaderButtons}>
-            <button
-              type="button"
-              className={styles.newThreadButton}
-              onClick={() => {
-                onNewConversation();
-                onCloseMobile();
-              }}
-              disabled={isBusy}
-            >
-              + New Chat
-            </button>
-            <button
-              type="button"
-              className={styles.mobileCloseButton}
-              onClick={onCloseMobile}
-              aria-label="Close conversation history drawer"
-            >
-              Close
-            </button>
+        <div className={styles.brandHeader}>
+          <div className={styles.brandIdentity}>
+            <BrandMark size={28} />
+            <div className={styles.brandTextWrap}>
+              <span className={styles.brandName}>Finance Copilot</span>
+              <span className={styles.brandEdition}>V1.0 Educational</span>
+            </div>
           </div>
+          <button
+            ref={mobileCloseBtnRef}
+            type="button"
+            className={styles.mobileCloseButton}
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+          >
+            Close
+          </button>
+        </div>
+
+        <nav className={styles.primaryNav} aria-label="Workspace Sections">
+          <button
+            type="button"
+            className={`${styles.navButton} ${
+              activeView === "dashboard" ? styles.navButtonActive : ""
+            }`}
+            aria-current={activeView === "dashboard" ? "page" : undefined}
+            onClick={() => {
+              onSelectView("dashboard");
+              onCloseMobile();
+            }}
+          >
+            <span className={styles.navIcon} aria-hidden="true">
+              ◈
+            </span>
+            <span>Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            className={`${styles.navButton} ${
+              activeView === "chat" ? styles.navButtonActive : ""
+            }`}
+            aria-current={activeView === "chat" ? "page" : undefined}
+            onClick={() => {
+              onSelectView("chat");
+              onCloseMobile();
+            }}
+          >
+            <span className={styles.navIcon} aria-hidden="true">
+              ◆
+            </span>
+            <span>AI Chat</span>
+          </button>
+
+          <button
+            type="button"
+            className={styles.navButton}
+            onClick={() => {
+              onOpenProfileTab("goals");
+              onCloseMobile();
+            }}
+          >
+            <span className={styles.navIcon} aria-hidden="true">
+              ◎
+            </span>
+            <span>Financial Goals</span>
+          </button>
+
+          <button
+            type="button"
+            className={styles.navButton}
+            onClick={() => {
+              onOpenProfileTab("profile");
+              onCloseMobile();
+            }}
+          >
+            <span className={styles.navIcon} aria-hidden="true">
+              ▤
+            </span>
+            <span>Financial Profile</span>
+            {isPersonalizationEnabled && (
+              <span className={styles.navPill}>Personalized</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={styles.navButton}
+            onClick={() => {
+              onOpenProfileTab("account");
+              onCloseMobile();
+            }}
+          >
+            <span className={styles.navIcon} aria-hidden="true">
+              ⚙
+            </span>
+            <span>Account Settings</span>
+          </button>
+        </nav>
+
+        <div className={styles.sidebarHeader}>
+          <h2 className={styles.sidebarTitle}>Conversation History</h2>
+          <button
+            type="button"
+            className={styles.newThreadButton}
+            onClick={() => {
+              onNewConversation();
+              onCloseMobile();
+            }}
+            disabled={isBusy}
+          >
+            + New Chat
+          </button>
         </div>
 
         {actionError && (
@@ -148,6 +261,7 @@ export default function ConversationSidebar({
             <button
               type="button"
               className={styles.inlineDismiss}
+              aria-label="Dismiss conversation error"
               onClick={() => setActionError(null)}
             >
               ×
@@ -162,12 +276,14 @@ export default function ConversationSidebar({
             </p>
           ) : conversations.length === 0 ? (
             <p className={styles.sidebarEmpty}>
-              No saved conversations yet. Send a message to save your first thread.
+              No saved conversations yet. Start a message in AI Chat to save your first
+              thread.
             </p>
           ) : (
             <ul className={styles.listReset}>
               {conversations.map((conv) => {
-                const isActive = conv.id === activeConversationId;
+                const isActive =
+                  activeView === "chat" && conv.id === activeConversationId;
                 const isRenaming = renamingId === conv.id;
                 const isDeletingConfirm = confirmDeleteId === conv.id;
                 const isItemBusy = pendingActionId === conv.id;
@@ -252,7 +368,7 @@ export default function ConversationSidebar({
                             onSelectConversation(conv.id);
                             onCloseMobile();
                           }}
-                          aria-current={isActive ? "page" : undefined}
+                          aria-current={isActive ? "true" : undefined}
                         >
                           <span className={styles.threadTitle}>{conv.title}</span>
                           <span className={styles.threadMeta}>
@@ -297,6 +413,23 @@ export default function ConversationSidebar({
             </ul>
           )}
         </div>
+
+        <footer className={styles.accountFooter}>
+          <div className={styles.accountUserMeta}>
+            <span className={styles.accountName} title={currentUser.email}>
+              {currentUser.display_name}
+            </span>
+            <span className={styles.accountEmail}>{currentUser.email}</span>
+          </div>
+          <button
+            type="button"
+            className={styles.sidebarLogoutButton}
+            onClick={onLogout}
+            disabled={isLoggingOut}
+          >
+            {isLoggingOut ? "Signing out…" : "Log out"}
+          </button>
+        </footer>
       </aside>
     </>
   );

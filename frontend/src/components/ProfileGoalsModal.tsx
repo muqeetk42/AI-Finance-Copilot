@@ -1,12 +1,16 @@
 "use client";
 
 /**
- * Accessible Financial Profile, Consent, and Financial Goals management modal (Phase 6.2).
- * Keeps expense categories non-overlapping (expenses exclude debt payments), leaves blank inputs
- * as null (unknown) rather than defaulting to zero, and requires explicit personalization opt-in.
+ * Accessible Financial Profile, Consent, Financial Goals, and Account Settings dialog (Phase 6.3).
+ *
+ * Guarantees:
+ * - Keeps expense categories non-overlapping (expenses exclude debt payments).
+ * - Preserves blank fields as SQL NULL (unknown) rather than defaulting to zero.
+ * - Explains PostgreSQL local storage and external Groq inference boundaries transparently.
+ * - Restores keyboard focus cleanly to the triggering element on close.
  */
 
-import React, { FormEvent, useEffect, useState } from "react";
+import React, { FormEvent, useEffect, useRef, useState } from "react";
 
 import {
   clearFinancialProfile,
@@ -25,6 +29,7 @@ import {
   SUPPORTED_CURRENCY_OPTIONS,
   validateMonetaryFieldInput,
 } from "@/lib/profile";
+import type { AuthUser } from "@/types/auth";
 import type {
   FinancialGoalPayload,
   FinancialProfilePayload,
@@ -36,26 +41,41 @@ import styles from "./ProfileGoalsModal.module.css";
 
 interface ProfileGoalsModalProps {
   isOpen: boolean;
-  initialTab?: "profile" | "goals";
+  initialTab?: "profile" | "goals" | "account";
+  initialGoalId?: string | null;
+  currentUser?: AuthUser | null;
+  conversationCount?: number;
   profile: FinancialProfilePayload | null;
   goals: readonly FinancialGoalPayload[];
   onClose: () => void;
   onProfileUpdated: (updated: FinancialProfilePayload) => void;
   onGoalsUpdated: (updated: FinancialGoalPayload[]) => void;
+  onLogout?: () => void;
   onSessionExpired: () => void;
+}
+
+function formatPrecisionHint(minorDecimals: number, currencyCode: string | null): string {
+  const unitExample = minorDecimals === 0 ? "1" : minorDecimals === 3 ? "0.001" : "0.01";
+  const prefix = currencyCode ? `${currencyCode}: ` : "Default: ";
+  const plural = minorDecimals === 1 ? "decimal" : "decimals";
+  return `${prefix}up to ${minorDecimals} ${plural} (${unitExample}), plain digits only.`;
 }
 
 export default function ProfileGoalsModal({
   isOpen,
   initialTab = "profile",
+  initialGoalId = null,
+  currentUser = null,
+  conversationCount = 0,
   profile,
   goals,
   onClose,
   onProfileUpdated,
   onGoalsUpdated,
+  onLogout,
   onSessionExpired,
 }: ProfileGoalsModalProps): React.JSX.Element | null {
-  const [activeTab, setActiveTab] = useState<"profile" | "goals">(initialTab);
+  const [activeTab, setActiveTab] = useState<"profile" | "goals" | "account">(initialTab);
 
   // Financial Profile Form State
   const [preferredCurrency, setPreferredCurrency] = useState<string>("");
@@ -86,10 +106,16 @@ export default function ProfileGoalsModal({
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalStatusMsg, setGoalStatusMsg] = useState<string | null>(null);
 
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (!isOpen) {
       return;
     }
+    previouslyFocusedRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
     setActiveTab(initialTab);
     setPreferredCurrency(profile?.preferred_currency ?? "");
     setCountryOrJurisdiction(profile?.country_or_jurisdiction ?? "");
@@ -102,10 +128,37 @@ export default function ProfileGoalsModal({
     setPersonalizationEnabled(Boolean(profile?.personalization_enabled));
     setProfileError(null);
     setProfileStatusMsg(null);
-    setGoalCurrency(profile?.preferred_currency || "USD");
+
+    if (initialGoalId) {
+      const targetGoal = goals.find((item) => item.id === initialGoalId);
+      if (targetGoal) {
+        setEditingGoalId(targetGoal.id);
+        setGoalName(targetGoal.name);
+        setGoalCategory(targetGoal.category);
+        setGoalCurrency(targetGoal.currency);
+        setGoalTargetAmount(targetGoal.target_amount);
+        setGoalCurrentSaved(targetGoal.current_saved_amount ?? "");
+        setGoalTargetDate(targetGoal.target_date ?? "");
+        setGoalStatus(targetGoal.status);
+      }
+    } else {
+      setEditingGoalId(null);
+      setGoalName("");
+      setGoalCategory("emergency_fund");
+      setGoalCurrency(profile?.preferred_currency || "USD");
+      setGoalTargetAmount("");
+      setGoalCurrentSaved("");
+      setGoalTargetDate("");
+      setGoalStatus("active");
+    }
     setGoalError(null);
     setGoalStatusMsg(null);
-  }, [isOpen, initialTab, profile]);
+
+    closeButtonRef.current?.focus();
+    return () => {
+      previouslyFocusedRef.current?.focus();
+    };
+  }, [isOpen, initialTab, initialGoalId, profile, goals]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -371,6 +424,9 @@ export default function ProfileGoalsModal({
     setGoalStatusMsg(null);
   }
 
+  const profileDecimals = getCurrencyMinorUnitDecimals(preferredCurrency.trim() || null);
+  const goalDecimals = getCurrencyMinorUnitDecimals(goalCurrency);
+
   return (
     <div
       className={styles.modalBackdrop}
@@ -382,23 +438,24 @@ export default function ProfileGoalsModal({
         <header className={styles.modalHeader}>
           <div>
             <h2 id="profile-goals-dialog-title" className={styles.modalTitle}>
-              Financial Profile &amp; Goals
+              Profile, Goals &amp; Account Settings
             </h2>
             <p className={styles.modalSubtitle}>
-              Optional baseline saved to your private account (blank fields stay unknown).
+              Optional PostgreSQL-backed account baseline · blank fields remain unknown.
             </p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             className={styles.closeButton}
             onClick={onClose}
-            aria-label="Close Financial Profile and Goals dialog"
+            aria-label="Close Financial Profile, Goals, and Account Settings dialog"
           >
             Close
           </button>
         </header>
 
-        <div className={styles.tabBar} role="tablist" aria-label="Profile sections">
+        <div className={styles.tabBar} role="tablist" aria-label="Settings sections">
           <button
             type="button"
             role="tab"
@@ -408,7 +465,7 @@ export default function ProfileGoalsModal({
             }`}
             onClick={() => setActiveTab("profile")}
           >
-            Financial Baseline
+            Financial Profile
           </button>
           <button
             type="button"
@@ -421,15 +478,30 @@ export default function ProfileGoalsModal({
           >
             Financial Goals ({goals.length})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "account"}
+            className={`${styles.tabButton} ${
+              activeTab === "account" ? styles.tabButtonActive : ""
+            }`}
+            onClick={() => setActiveTab("account")}
+          >
+            Account Settings
+          </button>
         </div>
 
         <div className={styles.modalBody}>
           {activeTab === "profile" ? (
             <form className={styles.formStack} onSubmit={(e) => void handleSaveProfile(e)}>
               <div className={styles.disclosureBox} role="note">
-                <strong>Privacy &amp; Data Use Disclosure:</strong>{" "}
+                <strong>Privacy &amp; External AI Notice:</strong>{" "}
                 {profile?.data_use_disclosure ||
-                  "Optional profile figures are stored privately in PostgreSQL for your account. Essential and other expenses exclude debt payments so debt is never double-counted. When personalization is enabled, only minimal non-PII numbers relevant to a question (never your email, password, or session data) may be sent to the Groq AI provider. Never enter bank credentials, card numbers, or government IDs."}
+                  "Optional profile figures are stored in the local PostgreSQL database during development. Essential and other expenses exclude debt payments so debt is never double-counted. When personalization is enabled, relevant non-PII financial context may be sent to the external Groq AI inference provider. Never enter bank credentials, card numbers, or government IDs."}
+                <p className={styles.unitHintText}>
+                  <strong>Input Units:</strong>{" "}
+                  {formatPrecisionHint(profileDecimals, preferredCurrency.trim() || null)}
+                </p>
               </div>
 
               {profileError && (
@@ -547,7 +619,7 @@ export default function ProfileGoalsModal({
                     type="text"
                     inputMode="decimal"
                     className={styles.inputControl}
-                    placeholder="Cash/emergency buffer (blank = unknown)"
+                    placeholder="Cash reserve (blank = unknown)"
                     value={existingLiquidSavings}
                     onChange={(e) => setExistingLiquidSavings(e.target.value)}
                   />
@@ -605,7 +677,7 @@ export default function ProfileGoalsModal({
                 </button>
               </div>
             </form>
-          ) : (
+          ) : activeTab === "goals" ? (
             <div className={styles.goalsLayout}>
               {goalError && (
                 <div className={styles.errorAlert} role="alert">
@@ -619,9 +691,15 @@ export default function ProfileGoalsModal({
               )}
 
               <form className={styles.goalFormBox} onSubmit={(e) => void handleSaveGoal(e)}>
-                <h3 className={styles.sectionSubheading}>
-                  {editingGoalId ? "Edit Financial Goal" : "Add New Financial Goal"}
-                </h3>
+                <div className={styles.goalFormHeadingRow}>
+                  <h3 className={styles.sectionSubheading}>
+                    {editingGoalId ? "Edit Financial Goal" : "Add New Financial Goal"}
+                  </h3>
+                  <span className={styles.unitHintInline}>
+                    {formatPrecisionHint(goalDecimals, goalCurrency)}
+                  </span>
+                </div>
+
                 <div className={styles.gridTwoCol}>
                   <div className={styles.fieldGroup}>
                     <label htmlFor="goal-name" className={styles.fieldLabel}>
@@ -769,7 +847,8 @@ export default function ProfileGoalsModal({
                 <h3 className={styles.sectionSubheading}>Saved Goals</h3>
                 {goals.length === 0 ? (
                   <p className={styles.emptyGoals}>
-                    No financial goals added yet. Goals are optional and kept strictly private to your account.
+                    No financial goals added yet. Goals are optional and kept strictly
+                    private to your account.
                   </p>
                 ) : (
                   <ul className={styles.goalCardList}>
@@ -802,7 +881,8 @@ export default function ProfileGoalsModal({
                           </div>
                         </div>
                         <p className={styles.goalNumbers}>
-                          Target: <strong>{goal.currency} {goal.target_amount}</strong> · Current saved:{" "}
+                          Target: <strong>{goal.currency} {goal.target_amount}</strong> ·
+                          Current saved:{" "}
                           <strong>
                             {goal.current_saved_amount !== null
                               ? `${goal.currency} ${goal.current_saved_amount}`
@@ -813,6 +893,72 @@ export default function ProfileGoalsModal({
                       </li>
                     ))}
                   </ul>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className={styles.accountSection}>
+              <div className={styles.disclosureBox} role="note">
+                <strong>Storage &amp; Inference Disclosure:</strong> Your account profile,
+                financial baseline, goals, and saved conversations are stored in the local
+                PostgreSQL database during development. When AI chat inference runs, your prompt
+                (and minimal relevant non-PII financial context only if personalization is
+                enabled) may be sent to the external Groq inference provider. Account emails,
+                password hashes, and session tokens are never sent to Groq.
+              </div>
+
+              <dl className={styles.accountDetailsGrid}>
+                <div className={styles.accountDetailCard}>
+                  <dt className={styles.accountTerm}>Account Name</dt>
+                  <dd className={styles.accountVal}>
+                    {currentUser?.display_name ?? "Signed-in user"}
+                  </dd>
+                </div>
+                <div className={styles.accountDetailCard}>
+                  <dt className={styles.accountTerm}>Email Address</dt>
+                  <dd className={styles.accountVal}>
+                    {currentUser?.email ?? "Unavailable"}
+                  </dd>
+                </div>
+                <div className={styles.accountDetailCard}>
+                  <dt className={styles.accountTerm}>Personalization Consent</dt>
+                  <dd className={styles.accountVal}>
+                    {profile?.personalization_enabled ? "Enabled (Opt-In)" : "Disabled"}
+                  </dd>
+                </div>
+                <div className={styles.accountDetailCard}>
+                  <dt className={styles.accountTerm}>Saved Data Summary</dt>
+                  <dd className={styles.accountVal}>
+                    {goals.length} {goals.length === 1 ? "goal" : "goals"} ·{" "}
+                    {conversationCount}{" "}
+                    {conversationCount === 1 ? "conversation" : "conversations"}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className={styles.accountSecurityNote}>
+                Session authentication uses an HttpOnly server-validated cookie with CSRF
+                protection. Self-service account deletion, data export, and password recovery
+                are tracked in the Phase 7 deployment readiness checklist prior to public
+                launch.
+              </div>
+
+              <div className={styles.modalActions}>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  onClick={() => setActiveTab("profile")}
+                >
+                  Manage Financial Profile
+                </button>
+                {onLogout && (
+                  <button
+                    type="button"
+                    className={styles.dangerButton}
+                    onClick={onLogout}
+                  >
+                    Log out
+                  </button>
                 )}
               </div>
             </div>

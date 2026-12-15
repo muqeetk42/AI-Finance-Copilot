@@ -13,10 +13,11 @@
 
 import type { ChatKnowledgeCitationPayload } from "../types/chat";
 
-/** Token emitted by the XSS-safe inline bold + citation parser. */
+/** Token emitted by the XSS-safe inline bold, italic, and citation parser. */
 export type SafeRichSegment =
   | { kind: "text"; text: string }
   | { kind: "bold"; text: string; children?: SafeRichSegment[] }
+  | { kind: "italic"; text: string; children?: SafeRichSegment[] }
   | { kind: "citation"; sourceId: string; rawToken: string };
 
 /** Local balanced `**bold**` splitter keeping `citations.ts` free of runtime cross-file imports. */
@@ -37,6 +38,31 @@ function splitBalancedBold(rawText: string): Array<{ text: string; isBold: boole
 
   if (lastIndex < rawText.length) {
     segments.push({ text: rawText.slice(lastIndex), isBold: false });
+  }
+  return segments;
+}
+
+/**
+ * Split non-bold text into plain text and balanced `*italic*` spans while avoiding
+ * false positives on spaced multiplication such as `5 * 3 * 2` (FC-017).
+ */
+function splitBalancedItalic(rawText: string): Array<{ text: string; isItalic: boolean }> {
+  const segments: Array<{ text: string; isItalic: boolean }> = [];
+  const italicPattern = /\*([^\s*\r\n][^*\r\n]*?[^\s*\r\n]|[^\s*\r\n])\*/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null = italicPattern.exec(rawText);
+
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ text: rawText.slice(lastIndex, match.index), isItalic: false });
+    }
+    segments.push({ text: match[1], isItalic: true });
+    lastIndex = match.index + match[0].length;
+    match = italicPattern.exec(rawText);
+  }
+
+  if (lastIndex < rawText.length) {
+    segments.push({ text: rawText.slice(lastIndex), isItalic: false });
   }
   return segments;
 }
@@ -195,7 +221,7 @@ function tokenizeRecognizedCitations(
 }
 
 /**
- * XSS-safe tokenizer combining balanced `**bold**` spans and recognized backend `[S#]`
+ * XSS-safe tokenizer combining balanced `**bold**`, `*italic*`, and recognized backend `[S#]`
  * source citation tokens without interpreting HTML or arbitrary URLs.
  */
 export function parseSafeRichTextSegments(
@@ -211,27 +237,35 @@ export function parseSafeRichTextSegments(
       ? recognizedCitationIds
       : new Set(recognizedCitationIds ?? []);
 
+  const buildEmphasisSegment = (
+    kind: "bold" | "italic",
+    text: string
+  ): SafeRichSegment => {
+    const innerSegments = tokenizeRecognizedCitations(text, idSet);
+    const hasInlineCitation = innerSegments.some((child) => child.kind === "citation");
+    if (hasInlineCitation) {
+      return { kind, text, children: innerSegments };
+    }
+    return { kind, text };
+  };
+
   const boldSegments = splitBalancedBold(rawText);
   const output: SafeRichSegment[] = [];
 
   for (const segment of boldSegments) {
     if (segment.isBold) {
       // Preserve recognized `[S#]` citation chips inside `**bold**` spans (FC-018).
-      const innerSegments = tokenizeRecognizedCitations(segment.text, idSet);
-      const hasInlineCitation = innerSegments.some(
-        (child) => child.kind === "citation"
-      );
-      if (hasInlineCitation) {
-        output.push({
-          kind: "bold",
-          text: segment.text,
-          children: innerSegments,
-        });
+      output.push(buildEmphasisSegment("bold", segment.text));
+      continue;
+    }
+
+    const italicSegments = splitBalancedItalic(segment.text);
+    for (const subSegment of italicSegments) {
+      if (subSegment.isItalic) {
+        output.push(buildEmphasisSegment("italic", subSegment.text));
       } else {
-        output.push({ kind: "bold", text: segment.text });
+        output.push(...tokenizeRecognizedCitations(subSegment.text, idSet));
       }
-    } else {
-      output.push(...tokenizeRecognizedCitations(segment.text, idSet));
     }
   }
 
