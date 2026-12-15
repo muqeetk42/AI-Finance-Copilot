@@ -4,8 +4,10 @@ Routes remain strictly thin and provider-agnostic: they validate incoming payloa
 with Pydantic, delegate to `request.app.state.chat_service`, and return typed schemas.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
+from app.auth.dependencies import require_authenticated_user, verify_csrf_and_origin
+from app.auth.service import AuthenticatedUser
 from app.schemas.chat import ChatRequest, ChatResponse, ErrorResponse, HealthResponse
 from app.services.chat_service import ChatService
 
@@ -34,21 +36,28 @@ async def get_health_status(request: Request) -> HealthResponse:
     "/chat",
     response_model=ChatResponse,
     responses={
+        401: {"model": ErrorResponse, "description": "Authentication required or session expired."},
+        403: {"model": ErrorResponse, "description": "Origin or CSRF verification failed."},
         422: {"model": ErrorResponse, "description": "Request validation failed."},
         429: {"model": ErrorResponse, "description": "Upstream AI rate limit reached."},
         502: {"model": ErrorResponse, "description": "Upstream AI returned an empty or unexpected response."},
-        503: {"model": ErrorResponse, "description": "AI service configuration, auth, model, or network failure."},
+        503: {"model": ErrorResponse, "description": "AI or authentication database service unavailable."},
         504: {"model": ErrorResponse, "description": "Upstream AI request timed out."},
         500: {"model": ErrorResponse, "description": "Unexpected internal server error."},
     },
-    summary="Send a financial education question (with optional conversation history)",
+    summary="Send a financial education question (authenticated session required)",
     tags=["Chat"],
 )
 async def post_chat_message(
     chat_request: ChatRequest,
     request: Request,
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
+    _csrf_verified: None = Depends(verify_csrf_and_origin),
 ) -> ChatResponse:
-    """Accept a validated user message plus optional history and return a response via ChatService."""
+    """Authenticate via server-side session, enforce CSRF, and delegate safely to ChatService."""
+    # Server resolves user identity strictly from the validated session (`current_user.id`).
+    # User emails, hashes, and cookies are NEVER forwarded to ChatService or the LLM provider.
+    _ = current_user.id
     chat_service = _get_chat_service(request)
     return await chat_service.generate_chat_response(
         user_message=chat_request.message,

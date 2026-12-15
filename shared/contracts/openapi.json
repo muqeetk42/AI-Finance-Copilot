@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 4.5 backend API for Finance Copilot. Combines stateless multi-turn conversation context, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, optional deterministic financial query routing, and metadata-first local BM25 RAG with backend-validated citations and strict governance policies.",
-    "version": "0.5.3"
+    "description": "Phase 6.1 backend API for Finance Copilot. Combines PostgreSQL-backed user accounts and HttpOnly cookie authentication with stateless multi-turn conversation context, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, optional deterministic financial query routing, and metadata-first local BM25 RAG.",
+    "version": "0.6.1"
   },
   "paths": {
     "/health": {
@@ -33,8 +33,8 @@
         "tags": [
           "Chat"
         ],
-        "summary": "Send a financial education question (with optional conversation history)",
-        "description": "Accept a validated user message plus optional history and return a response via ChatService.",
+        "summary": "Send a financial education question (authenticated session required)",
+        "description": "Authenticate via server-side session, enforce CSRF, and delegate safely to ChatService.",
         "operationId": "post_chat_message_chat_post",
         "requestBody": {
           "content": {
@@ -53,6 +53,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or session expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF verification failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -88,7 +108,7 @@
             }
           },
           "503": {
-            "description": "AI service configuration, auth, model, or network failure.",
+            "description": "AI or authentication database service unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -119,10 +139,315 @@
           }
         }
       }
+    },
+    "/auth/register": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Register a new individual user account and start an HttpOnly cookie session",
+        "description": "Create a user account with Argon2id hashing and issue an HttpOnly session cookie.",
+        "operationId": "register_user_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin check failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Account registration conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Input validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many authentication attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication database unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Sign in with email and password to start an HttpOnly cookie session",
+        "description": "Authenticate credentials safely and return session cookies + CSRF token.",
+        "operationId": "login_user_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin check failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Input validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many authentication attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication database unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Revoke the active server-side session and clear auth cookies",
+        "description": "Revoke the server-side session row cleanly and delete browser auth cookies.",
+        "operationId": "logout_user_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication database unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "tags": [
+          "Authentication"
+        ],
+        "summary": "Retrieve the currently authenticated user profile and CSRF token",
+        "description": "Return public account metadata for the valid session cookie (or HTTP 401).",
+        "operationId": "get_current_user_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated or session expired/revoked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication database unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AuthSessionResponse": {
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/AuthUserResponse",
+            "description": "Public profile of the signed-in user."
+          },
+          "csrf_token": {
+            "type": "string",
+            "title": "Csrf Token",
+            "description": "Anti-CSRF token echoed back by browser clients via the `X-CSRF-Token` header."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user",
+          "csrf_token"
+        ],
+        "title": "AuthSessionResponse",
+        "description": "Response payload confirming an active authenticated cookie session plus CSRF token."
+      },
+      "AuthUserResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "Unique UUID identifier of the authenticated user."
+          },
+          "email": {
+            "type": "string",
+            "title": "Email",
+            "description": "Canonical lowercase email address of the user."
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "Display name of the authenticated user."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "Account creation timestamp (UTC)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "display_name",
+          "created_at"
+        ],
+        "title": "AuthUserResponse",
+        "description": "Sanitized public account profile returned by auth endpoints (never includes hashes)."
+      },
       "ChatCalculationItem": {
         "properties": {
           "tool_call_id": {
@@ -1313,6 +1638,12 @@
             "title": "Knowledge Retrieval Policy",
             "description": "Active server-side knowledge governance policy ('strict' default; 'development_preview' permitted only via explicit non-production server opt-in).",
             "default": "strict"
+          },
+          "database_configured": {
+            "type": "boolean",
+            "title": "Database Configured",
+            "description": "True when a PostgreSQL DATABASE_URL setting is configured on the server.",
+            "default": false
           }
         },
         "type": "object",
@@ -1333,6 +1664,46 @@
         ],
         "title": "InputVerificationStatus",
         "description": "Per-field deterministic comparison status between extracted args and user text."
+      },
+      "LoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "description": "Registered account email address."
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "description": "Account password or passphrase."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginRequest",
+        "description": "Validated sign-in payload accepted by `POST /auth/login`."
+      },
+      "LogoutResponse": {
+        "properties": {
+          "logged_out": {
+            "type": "boolean",
+            "title": "Logged Out",
+            "description": "True when the current session was revoked and cookies were cleared.",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LogoutResponse",
+        "description": "Confirmation payload returned after revoking the active session cookie."
       },
       "RateLimitSnapshot": {
         "properties": {
@@ -1440,6 +1811,40 @@
         "type": "object",
         "title": "RateLimitSnapshot",
         "description": "Sanitized provider rate-limit header snapshot returned alongside orchestration results."
+      },
+      "RegisterRequest": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Display Name",
+            "description": "Public display name shown in the signed-in interface."
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "description": "Account email address used for authentication."
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Password",
+            "description": "Account password or multi-word passphrase (10-128 characters)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name",
+          "email",
+          "password"
+        ],
+        "title": "RegisterRequest",
+        "description": "Validated account registration payload accepted by `POST /auth/register`."
       },
       "TokenUsageResponse": {
         "properties": {

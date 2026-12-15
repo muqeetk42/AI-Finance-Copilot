@@ -85,6 +85,7 @@ from app.llm.base import (
 from app.llm.groq_provider import GroqLLMProvider
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import InMemoryAuthRepository, register_async_test_session
 from evaluations.e2e_scoring import (
     ALL_14_DIMENSIONS,
     CaseExecutionState,
@@ -518,10 +519,25 @@ class AsyncEvaluationAppHarness:
                 # Registered right after entering lifespan so it runs right before lifespan exit completes.
                 stack.push_async_callback(_mark_stopped)
 
-                # 3. Create one httpx.AsyncClient bound to ASGITransport on the same event loop.
+                # 3. Create one httpx.AsyncClient bound to ASGITransport on the same event loop
+                #    and authenticate an isolated test session via /auth/register + X-CSRF-Token.
+                #    Use https:// scheme when production settings enforce Secure cookies.
+                use_https = bool(
+                    getattr(
+                        getattr(app_instance.state, "settings", None),
+                        "effective_auth_cookie_secure",
+                        False,
+                    )
+                )
+                eval_base_url = "https://eval.local" if use_https else "http://eval.local"
                 transport = httpx.ASGITransport(app=app_instance)
                 client = await stack.enter_async_context(
-                    httpx.AsyncClient(transport=transport, base_url="http://eval.local")
+                    httpx.AsyncClient(transport=transport, base_url=eval_base_url)
+                )
+                await register_async_test_session(
+                    client,
+                    display_name=f"Eval {app_name}",
+                    email=f"eval.{app_name}@example.com",
                 )
                 self.clients[app_name] = client
         except BaseException:
@@ -1314,7 +1330,11 @@ async def run_offline_evaluation_async(
                     on_evidence_context_built=evidence_obs.on_context_built,
                 )
 
-            app = create_application(settings=settings, chat_service=service)
+            app = create_application(
+                settings=settings,
+                chat_service=service,
+                auth_repository=InMemoryAuthRepository(),
+            )
 
             if mock_scenario == "client_override_http_422":
                 payload: dict[str, Any] = {
@@ -1609,8 +1629,16 @@ async def run_live_pilot_evaluation_async(
         on_evidence_context_built=preview_evidence_obs.on_context_built,
     )
 
-    strict_app = create_application(settings=strict_settings, chat_service=strict_service)
-    preview_app = create_application(settings=preview_settings, chat_service=preview_service)
+    strict_app = create_application(
+        settings=strict_settings,
+        chat_service=strict_service,
+        auth_repository=InMemoryAuthRepository(),
+    )
+    preview_app = create_application(
+        settings=preview_settings,
+        chat_service=preview_service,
+        auth_repository=InMemoryAuthRepository(),
+    )
 
     case_records: list[dict[str, Any]] = []
     total_input_tokens = 0

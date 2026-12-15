@@ -546,6 +546,7 @@ class ChatService:
             intelligent_routing_enabled=self._settings.enable_intelligent_routing,
             knowledge_retrieval_enabled=self._settings.effective_knowledge_retrieval_enabled,
             knowledge_retrieval_policy=policy_literal,
+            database_configured=self._settings.database_configured,
         )
 
     def _map_orchestration_to_chat_response(

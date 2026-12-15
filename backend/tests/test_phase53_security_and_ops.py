@@ -71,6 +71,7 @@ from app.llm.base import (
 from app.llm.groq_provider import GroqLLMProvider, parse_groq_duration_seconds
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import InMemoryAuthRepository, register_async_test_session
 
 
 # ------------------------------------------------------------------------------
@@ -489,14 +490,19 @@ async def test_http_429_retry_after_header_propagation() -> None:
         )
     )
     service = ChatService(settings=settings, llm_provider=rate_limited_provider)
-    app = create_application(settings=settings, chat_service=service)
+    app = create_application(
+        settings=settings,
+        chat_service=service,
+        auth_repository=InMemoryAuthRepository(),
+    )
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
+        _, csrf_headers = await register_async_test_session(client)
         resp = await client.post(
             "/chat",
-            headers={"Origin": "http://localhost:3000"},
+            headers={"Origin": "http://localhost:3000", **csrf_headers},
             json={"message": "Explain compound interest."},
         )
 
@@ -512,11 +518,14 @@ async def test_http_429_retry_after_header_propagation() -> None:
         )
     )
     app_reset = create_application(
-        settings=settings, chat_service=ChatService(settings=settings, llm_provider=rate_limited_reset)
+        settings=settings,
+        chat_service=ChatService(settings=settings, llm_provider=rate_limited_reset),
+        auth_repository=InMemoryAuthRepository(),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_reset), base_url="http://testserver"
     ) as client:
+        await register_async_test_session(client)
         resp_reset = await client.post("/chat", json={"message": "Explain compound interest."})
     assert resp_reset.status_code == 429
     assert resp_reset.headers.get("retry-after") == "7"
@@ -621,10 +630,15 @@ async def test_concurrent_cold_knowledge_initialization_runs_once(
 
     monkeypatch.setattr(catalog_module, "load_knowledge_base_from_directory", _counting_loader)
 
-    app = create_application(settings=settings, chat_service=service)
+    app = create_application(
+        settings=settings,
+        chat_service=service,
+        auth_repository=InMemoryAuthRepository(),
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
+        await register_async_test_session(client)
         responses = await asyncio.gather(
             *(
                 client.post("/chat", json={"message": "Explain diversification in investing."})
@@ -660,10 +674,15 @@ async def test_safe_cold_knowledge_initialization_failure_handling(tmp_path: Pat
         knowledge_data_dir=missing_dir,
         as_of_date=date(2026, 12, 14),
     )
-    app = create_application(settings=settings, chat_service=service)
+    app = create_application(
+        settings=settings,
+        chat_service=service,
+        auth_repository=InMemoryAuthRepository(),
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
+        await register_async_test_session(client)
         resp1 = await client.post(
             "/chat", json={"message": "Explain diversification in investing."}
         )

@@ -15,8 +15,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.auth_routes import auth_router
 from app.api.routes import api_router
+from app.auth.repository import AuthRepository, PostgresAuthRepository
+from app.auth.service import AuthService
 from app.core.config import ApplicationSettings, application_settings
+from app.db.session import DatabaseManager
 from app.llm.base import LLMProviderError
 from app.schemas.chat import ErrorResponse
 from app.services.chat_service import ChatService
@@ -33,47 +37,67 @@ def create_application(
     *,
     settings: ApplicationSettings | None = None,
     chat_service: ChatService | None = None,
+    database_manager: DatabaseManager | None = None,
+    auth_repository: AuthRepository | None = None,
+    auth_service: AuthService | None = None,
 ) -> FastAPI:
     """Instantiate and configure the FastAPI ASGI application.
 
-    Accepting optional `settings` and `chat_service` enables clean offline tests
-    using `MockLLMProvider` or mocked Groq clients without mutating global state.
+    Accepting optional `settings`, `chat_service`, `auth_repository`, and `auth_service`
+    enables isolated offline tests without falling back silently to SQLite or mock
+    storage in production when PostgreSQL is unavailable.
     """
     active_settings = settings or application_settings
     active_chat_service = chat_service or ChatService(settings=active_settings)
+    active_db_manager = database_manager or DatabaseManager(settings=active_settings)
+    active_auth_repository: AuthRepository = auth_repository or PostgresAuthRepository(
+        active_db_manager
+    )
+    active_auth_service = auth_service or AuthService(
+        repository=active_auth_repository,
+        settings=active_settings,
+    )
 
     @asynccontextmanager
     async def application_lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
-        """Manage startup wiring and clean shutdown of async provider HTTP pools."""
+        """Manage startup wiring and clean shutdown of async provider & DB pools."""
+        app_instance.state.settings = active_settings
         app_instance.state.chat_service = active_chat_service
+        app_instance.state.database_manager = active_db_manager
+        app_instance.state.auth_service = active_auth_service
         try:
             yield
         finally:
             await active_chat_service.close()
+            await active_db_manager.dispose()
 
     fastapi_app = FastAPI(
         title=active_settings.application_name,
         version=active_settings.application_version,
         description=(
-            "Phase 4.5 backend API for Finance Copilot. Combines stateless multi-turn "
-            "conversation context, swappable open-weight LLM integration (Groq or offline "
-            "mock), bounded native tool calling over five deterministic Python financial "
-            "calculators, optional deterministic financial query routing, and metadata-first "
-            "local BM25 RAG with backend-validated citations and strict governance policies."
+            "Phase 6.1 backend API for Finance Copilot. Combines PostgreSQL-backed user "
+            "accounts and HttpOnly cookie authentication with stateless multi-turn conversation "
+            "context, swappable open-weight LLM integration (Groq or offline mock), bounded "
+            "native tool calling over five deterministic Python financial calculators, optional "
+            "deterministic financial query routing, and metadata-first local BM25 RAG."
         ),
         lifespan=application_lifespan,
     )
 
     # Also attach immediately so direct ASGI/TestClient calls without lifespan context still resolve.
+    fastapi_app.state.settings = active_settings
     fastapi_app.state.chat_service = active_chat_service
+    fastapi_app.state.database_manager = active_db_manager
+    fastapi_app.state.auth_service = active_auth_service
 
-    # Enable CORS for trusted local Next.js origins, exposing Retry-After for 429 guidance (FC-016).
+    # Enable credentialed CORS strictly for explicit trusted origins, permitting `X-CSRF-Token`
+    # and exposing `Retry-After` for login/AI rate-limit feedback.
     fastapi_app.add_middleware(
         CORSMiddleware,
         allow_origins=active_settings.allowed_cors_origins,
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "Accept"],
+        allow_headers=["Content-Type", "Accept", "X-CSRF-Token"],
         expose_headers=["Retry-After"],
     )
 
@@ -138,14 +162,22 @@ def create_application(
         _request: Request,
         http_exception: HTTPException,
     ) -> JSONResponse:
-        """Format explicit FastAPI HTTPExceptions using the shared ErrorResponse schema."""
+        """Format explicit FastAPI HTTPExceptions using ErrorResponse and preserve headers."""
+        status_titles = {
+            401: "Authentication Required",
+            403: "Security Policy Rejected",
+            409: "Conflict",
+            429: "Rate Limit Exceeded",
+            503: "Service Unavailable",
+        }
         error_payload = ErrorResponse(
-            error="Request Error",
+            error=status_titles.get(http_exception.status_code, "Request Error"),
             detail=str(http_exception.detail),
         )
         return JSONResponse(
             status_code=http_exception.status_code,
             content=error_payload.model_dump(),
+            headers=http_exception.headers,
         )
 
     @fastapi_app.exception_handler(Exception)
@@ -166,8 +198,9 @@ def create_application(
             content=error_payload.model_dump(),
         )
 
-    # Register modular route handlers (`/health` and `/chat`).
+    # Register modular route handlers (`/health`, `/chat`, and `/auth/*`).
     fastapi_app.include_router(api_router)
+    fastapi_app.include_router(auth_router)
 
     return fastapi_app
 

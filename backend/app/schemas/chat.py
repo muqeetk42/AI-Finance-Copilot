@@ -104,6 +104,10 @@ class HealthResponse(BaseModel):
             "'development_preview' permitted only via explicit non-production server opt-in)."
         ),
     )
+    database_configured: bool = Field(
+        default=False,
+        description="True when a PostgreSQL DATABASE_URL setting is configured on the server.",
+    )
 
 
 class ConversationHistoryMessage(BaseModel):

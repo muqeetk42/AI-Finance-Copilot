@@ -19,6 +19,7 @@ from app.llm.groq_provider import GroqLLMProvider
 from app.llm.mock_provider import MockLLMProvider
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import InMemoryAuthRepository, create_authenticated_sync_client
 
 
 def _build_mock_settings(
@@ -131,11 +132,10 @@ def test_health_endpoint_reports_live_ready_when_groq_configured() -> None:
 def test_single_turn_backward_compatibility_in_mock_mode() -> None:
     """Verify Phase 1/2.3 single-message payloads without `history` continue working."""
     settings = _build_mock_settings(llm_provider="mock")
-    app = create_application(
+    client = create_authenticated_sync_client(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=MockLLMProvider()),
     )
-    client = TestClient(app)
 
     sample_question = "How much should I save in an emergency fund?"
     response = client.post("/chat", json={"message": sample_question})
@@ -155,11 +155,10 @@ def test_single_turn_backward_compatibility_in_mock_mode() -> None:
 def test_multi_turn_mock_mode_reports_context_message_count() -> None:
     """Verify offline mock mode accepts valid multi-turn history and reports usage."""
     settings = _build_mock_settings(llm_provider="mock")
-    app = create_application(
+    client = create_authenticated_sync_client(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=MockLLMProvider()),
     )
-    client = TestClient(app)
 
     response = client.post(
         "/chat",
@@ -180,8 +179,9 @@ def test_multi_turn_mock_mode_reports_context_message_count() -> None:
 
 def test_chat_endpoint_rejects_blank_missing_and_oversized_messages() -> None:
     """Verify invalid primary `message` fields trigger HTTP 422 with ErrorResponse."""
-    app = create_application(settings=_build_mock_settings(llm_provider="mock"))
-    client = TestClient(app)
+    client = create_authenticated_sync_client(
+        settings=_build_mock_settings(llm_provider="mock")
+    )
 
     blank_response = client.post("/chat", json={"message": "   "})
     assert blank_response.status_code == 422
@@ -200,8 +200,9 @@ def test_chat_endpoint_rejects_blank_missing_and_oversized_messages() -> None:
 @pytest.mark.parametrize("forbidden_role", ["system", "developer", "tool", "function"])
 def test_chat_endpoint_rejects_unauthorized_history_roles(forbidden_role: str) -> None:
     """Verify client-supplied system, developer, tool, and unknown roles fail with HTTP 422."""
-    app = create_application(settings=_build_mock_settings(llm_provider="mock"))
-    client = TestClient(app)
+    client = create_authenticated_sync_client(
+        settings=_build_mock_settings(llm_provider="mock")
+    )
 
     response = client.post(
         "/chat",
@@ -221,8 +222,9 @@ def test_chat_endpoint_rejects_unauthorized_history_roles(forbidden_role: str) -
 
 def test_chat_endpoint_rejects_invalid_history_lengths_and_total_payload_size() -> None:
     """Verify blank history content, >20 items, oversized user turn, and >20k chars fail with 422."""
-    app = create_application(settings=_build_mock_settings(llm_provider="mock"))
-    client = TestClient(app)
+    client = create_authenticated_sync_client(
+        settings=_build_mock_settings(llm_provider="mock")
+    )
 
     # Blank history message content
     blank_history = client.post(
@@ -275,8 +277,11 @@ def test_chat_endpoint_rejects_invalid_history_lengths_and_total_payload_size() 
 
 
 def test_cors_preflight_and_openapi_contract() -> None:
-    """Verify CORS allows `http://localhost:3000` and OpenAPI exposes `/health`, `/chat`, and `history`."""
-    app = create_application(settings=_build_mock_settings(llm_provider="mock"))
+    """Verify credentialed CORS allows `http://localhost:3000` and OpenAPI exposes auth & chat."""
+    app = create_application(
+        settings=_build_mock_settings(llm_provider="mock"),
+        auth_repository=InMemoryAuthRepository(),
+    )
     client = TestClient(app)
 
     cors_response = client.options(
@@ -284,17 +289,19 @@ def test_cors_preflight_and_openapi_contract() -> None:
         headers={
             "Origin": "http://localhost:3000",
             "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "Content-Type",
+            "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
         },
     )
     assert cors_response.status_code == 200
     assert cors_response.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert cors_response.headers.get("access-control-allow-credentials") == "true"
+    assert "x-csrf-token" in (cors_response.headers.get("access-control-allow-headers") or "").lower()
 
     openapi_response = client.get("/openapi.json")
     assert openapi_response.status_code == 200
     openapi_doc = openapi_response.json()
-    assert "/health" in openapi_doc["paths"]
-    assert "/chat" in openapi_doc["paths"]
+    for expected_path in ("/health", "/chat", "/auth/register", "/auth/login", "/auth/logout", "/auth/me"):
+        assert expected_path in openapi_doc["paths"]
     chat_request_schema = openapi_doc["components"]["schemas"]["ChatRequest"]
     assert "history" in chat_request_schema["properties"]
 
@@ -322,11 +329,10 @@ def test_multi_turn_groq_payload_preserves_chronological_order_and_backend_syste
         llm_provider="groq",
         groq_api_key="gsk_test_fake_key_not_real",
     )
-    app = create_application(
+    client = create_authenticated_sync_client(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=provider),
     )
-    client = TestClient(app)
 
     response = client.post(
         "/chat",
@@ -376,11 +382,10 @@ def test_history_deduplicates_latest_user_message_when_repeated_at_tail() -> Non
         async_client=_build_mock_groq_client(mock_create),
     )
     settings = _build_mock_settings(llm_provider="groq", groq_api_key="gsk_test_fake_key_not_real")
-    app = create_application(
+    client = create_authenticated_sync_client(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=provider),
     )
-    client = TestClient(app)
 
     response = client.post(
         "/chat",
@@ -419,11 +424,9 @@ def test_service_trims_history_by_turn_limit_and_context_char_budget() -> None:
         max_history_turns=2,
         max_context_chars=8000,
     )
-    client_turns = TestClient(
-        create_application(
-            settings=settings_turns,
-            chat_service=ChatService(settings=settings_turns, llm_provider=provider_turns),
-        )
+    client_turns = create_authenticated_sync_client(
+        settings=settings_turns,
+        chat_service=ChatService(settings=settings_turns, llm_provider=provider_turns),
     )
 
     eight_history_messages = [
@@ -465,11 +468,9 @@ def test_service_trims_history_by_turn_limit_and_context_char_budget() -> None:
         max_history_turns=5,
         max_context_chars=120,
     )
-    client_chars = TestClient(
-        create_application(
-            settings=settings_chars,
-            chat_service=ChatService(settings=settings_chars, llm_provider=provider_chars),
-        )
+    client_chars = create_authenticated_sync_client(
+        settings=settings_chars,
+        chat_service=ChatService(settings=settings_chars, llm_provider=provider_chars),
     )
 
     response_chars = client_chars.post(
@@ -513,11 +514,10 @@ def test_chat_endpoint_flags_truncated_ai_response_explicitly() -> None:
         async_client=_build_mock_groq_client(mock_create),
     )
     settings = _build_mock_settings(llm_provider="groq", groq_api_key="gsk_test_fake_key_not_real")
-    app = create_application(
+    client = create_authenticated_sync_client(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=provider),
     )
-    client = TestClient(app)
 
     response = client.post("/chat", json={"message": "Explain retirement accounts."})
     assert response.status_code == 200
@@ -532,8 +532,7 @@ def test_chat_endpoint_flags_truncated_ai_response_explicitly() -> None:
 def test_missing_groq_credentials_returns_503_without_falling_back_to_mock() -> None:
     """Verify missing `GROQ_API_KEY` returns HTTP 503 and NEVER silently falls back to mock."""
     settings = _build_mock_settings(llm_provider="groq", groq_api_key="")
-    app = create_application(settings=settings)
-    client = TestClient(app)
+    client = create_authenticated_sync_client(settings=settings)
 
     health_response = client.get("/health")
     assert health_response.status_code == 200
@@ -603,11 +602,9 @@ def test_simulated_rate_limit_timeout_empty_and_sanitized_errors() -> None:
             async_client=_build_mock_groq_client(mock_create),
         )
         settings = _build_mock_settings(llm_provider="groq", groq_api_key=secret_canary)
-        client = TestClient(
-            create_application(
-                settings=settings,
-                chat_service=ChatService(settings=settings, llm_provider=provider),
-            )
+        client = create_authenticated_sync_client(
+            settings=settings,
+            chat_service=ChatService(settings=settings, llm_provider=provider),
         )
 
         response = client.post("/chat", json={"message": "What is diversification?"})
@@ -626,14 +623,12 @@ def test_simulated_rate_limit_timeout_empty_and_sanitized_errors() -> None:
         model_id="openai/gpt-oss-120b",
         async_client=_build_mock_groq_client(mock_empty),
     )
-    empty_client = TestClient(
-        create_application(
+    empty_client = create_authenticated_sync_client(
+        settings=_build_mock_settings(llm_provider="groq", groq_api_key=secret_canary),
+        chat_service=ChatService(
             settings=_build_mock_settings(llm_provider="groq", groq_api_key=secret_canary),
-            chat_service=ChatService(
-                settings=_build_mock_settings(llm_provider="groq", groq_api_key=secret_canary),
-                llm_provider=empty_provider,
-            ),
-        )
+            llm_provider=empty_provider,
+        ),
     )
     empty_response = empty_client.post("/chat", json={"message": "What is a bond?"})
     assert empty_response.status_code == 502

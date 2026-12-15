@@ -53,6 +53,7 @@ from app.llm.base import (
 from app.llm.groq_provider import GroqLLMProvider
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import create_authenticated_sync_client
 
 AS_OF_REFERENCE = date(2026, 12, 13)
 
@@ -367,7 +368,7 @@ def test_default_flags_preserve_phase_3_4b_behavior(monkeypatch: pytest.MonkeyPa
 
     provider = IntegrationMockProvider(is_mock_flag=True)
     service = ChatService(settings=settings, llm_provider=provider)
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     health = client.get("/health").json()
     assert health["intelligent_routing_enabled"] is False
@@ -412,7 +413,7 @@ def test_all_six_routes_through_chat_api_with_approved_fixture(tmp_path: Path) -
         knowledge_data_dir=fixture_dir,
         as_of_date=AS_OF_REFERENCE,
     )
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     # Health check reports active routing + strict RAG
     health = client.get("/health").json()
@@ -528,7 +529,7 @@ def test_real_unreviewed_corpus_abstains_under_strict_and_warns_under_preview() 
         knowledge_data_dir=DEFAULT_KNOWLEDGE_DATA_DIR,
         as_of_date=AS_OF_REFERENCE,
     )
-    strict_client = TestClient(create_application(settings=strict_settings, chat_service=strict_service))
+    strict_client = create_authenticated_sync_client(settings=strict_settings, chat_service=strict_service)
 
     resp_strict = strict_client.post(
         "/chat",
@@ -568,8 +569,8 @@ def test_real_unreviewed_corpus_abstains_under_strict_and_warns_under_preview() 
         knowledge_data_dir=DEFAULT_KNOWLEDGE_DATA_DIR,
         as_of_date=AS_OF_REFERENCE,
     )
-    preview_client = TestClient(
-        create_application(settings=preview_settings, chat_service=preview_service)
+    preview_client = create_authenticated_sync_client(
+        settings=preview_settings, chat_service=preview_service
     )
     resp_prev = preview_client.post(
         "/chat",
@@ -609,7 +610,7 @@ def test_fabricated_citation_triggers_evidence_only_fallback(tmp_path: Path) -> 
         knowledge_data_dir=fixture_dir,
         as_of_date=AS_OF_REFERENCE,
     )
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     body = client.post("/chat", json={"message": "Explain diversification in investing."}).json()
     assert body["is_evidence_only_fallback"] is True
@@ -642,7 +643,7 @@ def test_combined_preserves_calculator_when_strict_corpus_has_no_approved_docs()
         knowledge_data_dir=DEFAULT_KNOWLEDGE_DATA_DIR,
         as_of_date=AS_OF_REFERENCE,
     )
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     body = client.post(
         "/chat",
@@ -678,7 +679,7 @@ def test_historical_tax_year_and_multi_turn_tax_clarification_via_chat(tmp_path:
         knowledge_data_dir=fixture_dir,
         as_of_date=AS_OF_REFERENCE,
     )
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     # Turn 1: Missing jurisdiction & tax year -> 0 LLM calls
     turn1 = client.post(
@@ -740,7 +741,7 @@ def test_tampered_knowledge_catalog_fails_closed_without_breaking_health_or_dire
         knowledge_data_dir=fixture_dir,
         as_of_date=AS_OF_REFERENCE,
     )
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     # /health stays 200 OK
     assert client.get("/health").status_code == 200
@@ -772,7 +773,7 @@ def test_provider_timeout_on_direct_returns_504_and_on_rag_returns_evidence_fall
         knowledge_data_dir=fixture_dir,
         as_of_date=AS_OF_REFERENCE,
     )
-    client = TestClient(create_application(settings=settings, chat_service=service))
+    client = create_authenticated_sync_client(settings=settings, chat_service=service)
 
     # Direct timeout -> HTTP 504
     r_direct = client.post("/chat", json={"message": "Hello!"})

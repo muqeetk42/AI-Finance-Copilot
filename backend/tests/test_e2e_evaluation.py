@@ -58,6 +58,7 @@ from app.llm.base import (
 from app.core.config import ApplicationSettings
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import InMemoryAuthRepository
 from evaluations.e2e_scoring import (
     ALL_14_DIMENSIONS,
     CaseExecutionState,
@@ -468,6 +469,7 @@ async def test_fc005_six_sequential_keepalive_requests_across_strict_and_preview
                 knowledge_retriever=ObservingKnowledgeRetriever(catalog),
                 as_of_date=date(2026, 12, 13),
             ),
+            auth_repository=InMemoryAuthRepository(),
         )
         preview_app = create_application(
             settings=preview_settings,
@@ -477,6 +479,7 @@ async def test_fc005_six_sequential_keepalive_requests_across_strict_and_preview
                 knowledge_retriever=ObservingKnowledgeRetriever(catalog),
                 as_of_date=date(2026, 12, 13),
             ),
+            auth_repository=InMemoryAuthRepository(),
         )
 
         async with AsyncEvaluationAppHarness(
@@ -522,6 +525,7 @@ async def test_fc005_harness_cleans_up_exactly_once_after_exception_and_cancella
     app_exc = create_application(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=owner_exc.borrow()),
+        auth_repository=InMemoryAuthRepository(),
     )
 
     with pytest.raises(RuntimeError, match="Simulated mid-eval crash"):
@@ -541,6 +545,7 @@ async def test_fc005_harness_cleans_up_exactly_once_after_exception_and_cancella
     app_cancel = create_application(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=owner_cancel.borrow()),
+        auth_repository=InMemoryAuthRepository(),
     )
 
     async def _cancellable_run() -> None:
@@ -1236,7 +1241,11 @@ def test_e2e_h28_source_mapping_attribution_independent_of_bm25_ranking(tmp_path
             as_of_date=date(2026, 12, 13),
             on_evidence_context_built=evidence_obs.on_context_built,
         )
-        app = create_application(settings=settings, chat_service=service)
+        app = create_application(
+            settings=settings,
+            chat_service=service,
+            auth_repository=InMemoryAuthRepository(),
+        )
         async with AsyncEvaluationAppHarness(apps={"app": app}, owned_providers=[obs]) as harness:
             resp = await harness.clients["app"].post(
                 "/chat",

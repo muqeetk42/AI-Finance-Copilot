@@ -11,6 +11,7 @@ a real browser while consuming ZERO live Groq API calls.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 from collections.abc import Sequence
 from datetime import date
@@ -41,6 +42,7 @@ from app.llm.base import (
 )
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import InMemoryAuthRepository
 
 AS_OF_DATE = date(2026, 12, 13)
 
@@ -330,6 +332,16 @@ def _create_browser_eval_catalog(base_dir: Path) -> KnowledgeCatalog:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Start local mock AI backend server for browser smoke verification (0 Groq calls)."
+    )
+    parser.add_argument(
+        "--use-real-postgres",
+        action="store_true",
+        help="Use PostgreSQL via backend/.env DATABASE_URL instead of the in-memory test repository.",
+    )
+    args = parser.parse_args()
+
     tmp_dir = Path(tempfile.mkdtemp(prefix="fc_browser_ui_eval_"))
     catalog = _create_browser_eval_catalog(tmp_dir)
     retriever = LocalKnowledgeRetriever(catalog)
@@ -349,8 +361,19 @@ def main() -> None:
         knowledge_retriever=retriever,
         as_of_date=AS_OF_DATE,
     )
-    app = create_application(settings=settings, chat_service=service)
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    if args.use_real_postgres:
+        if not settings.database_configured:
+            raise RuntimeError(
+                "DATABASE_URL is not configured; cannot start --use-real-postgres mock server."
+            )
+        app = create_application(settings=settings, chat_service=service)
+    else:
+        app = create_application(
+            settings=settings,
+            chat_service=service,
+            auth_repository=InMemoryAuthRepository(),
+        )
+    uvicorn.run(app, host="localhost", port=8000)
 
 
 if __name__ == "__main__":

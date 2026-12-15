@@ -22,6 +22,7 @@ from app.llm.groq_provider import GroqLLMProvider
 from app.llm.mock_provider import MockLLMProvider
 from app.main import create_application
 from app.services.chat_service import ChatService
+from tests.auth_test_helpers import create_authenticated_sync_client
 
 
 def _assert_no_binary_floats(value: Any, path: str = "root") -> None:
@@ -122,11 +123,10 @@ def _make_groq_client_with_provider(
         async_client=fake_client,
     )
     settings = _make_settings(enable_financial_tools=enable_financial_tools)
-    app = create_application(
+    return create_authenticated_sync_client(
         settings=settings,
         chat_service=ChatService(settings=settings, llm_provider=provider),
     )
-    return TestClient(app)
 
 
 def _make_httpx_request() -> httpx.Request:
@@ -149,11 +149,9 @@ def test_health_and_chat_reflect_financial_tools_feature_flag() -> None:
     assert default_settings.enable_financial_tools is True
 
     enabled_settings = _make_settings(llm_provider="mock", enable_financial_tools=True)
-    enabled_client = TestClient(
-        create_application(
-            settings=enabled_settings,
-            chat_service=ChatService(settings=enabled_settings, llm_provider=MockLLMProvider()),
-        )
+    enabled_client = create_authenticated_sync_client(
+        settings=enabled_settings,
+        chat_service=ChatService(settings=enabled_settings, llm_provider=MockLLMProvider()),
     )
     health_on = enabled_client.get("/health").json()
     assert health_on["financial_tools_enabled"] is True
@@ -167,11 +165,9 @@ def test_health_and_chat_reflect_financial_tools_feature_flag() -> None:
 
     # Disabled
     disabled_settings = _make_settings(llm_provider="mock", enable_financial_tools=False)
-    disabled_client = TestClient(
-        create_application(
-            settings=disabled_settings,
-            chat_service=ChatService(settings=disabled_settings, llm_provider=MockLLMProvider()),
-        )
+    disabled_client = create_authenticated_sync_client(
+        settings=disabled_settings,
+        chat_service=ChatService(settings=disabled_settings, llm_provider=MockLLMProvider()),
     )
     health_off = disabled_client.get("/health").json()
     assert health_off["financial_tools_enabled"] is False
