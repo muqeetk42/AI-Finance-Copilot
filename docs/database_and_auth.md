@@ -1,16 +1,24 @@
-# Database, Registration, Login & Authentication Guide (Phase 6.1)
+# Database, Authentication, Profiles & Persistent Conversations Guide (Phases 6.1–6.2)
 
-This document describes Finance Copilot's Phase 6.1 PostgreSQL persistence foundation, individual user account lifecycle, session & CSRF security model, Windows local setup instructions, and debugging workflows.
+This document describes Finance Copilot's PostgreSQL persistence architecture across Phases 6.1 and 6.2: individual user accounts, session & CSRF security, financial profiles and goals, persistent server-owned conversations, scoped AI personalization rules, Windows local setup instructions, and debugging workflows.
 
 ---
 
 ## 1. Architecture Overview & Scope (V1.0 Free-to-Use Foundation)
 
-- **Relational Database:** PostgreSQL using SQLAlchemy 2.x async (`sqlalchemy[asyncio]` + `asyncpg`) and Alembic async migrations (`backend/alembic/`).
-- **Schema Scope (2 Tables Only):**
-  1. `users`: `id` (`UUID` PK), `email` (`VARCHAR(320)`, normalized lowercase, `UNIQUE`, indexed), `password_hash` (`VARCHAR(512)` Argon2id PHC string), `display_name` (`VARCHAR(100)`), `is_active` (`BOOLEAN`), `created_at` / `updated_at` (`TIMESTAMPTZ`).
-  2. `user_sessions`: `id` (`UUID` PK), `user_id` (`UUID` FK -> `users.id ON DELETE CASCADE`, indexed), `token_hash` (`VARCHAR(64)` SHA-256 digest, `UNIQUE`, indexed), `created_at` / `expires_at` (`TIMESTAMPTZ`), `revoked_at` (`TIMESTAMPTZ`, nullable).
-- **Strict Separation:** Database ORM models and repositories (`backend/app/db/`, `backend/app/auth/`) are separated cleanly from financial calculators, query routing, and the local financial knowledge base.
+- **Relational Database:** PostgreSQL (`PostgreSQL 19` verified locally) using SQLAlchemy 2.x async (`sqlalchemy[asyncio]` + `asyncpg`) and Alembic async migrations (`backend/alembic/`).
+- **Schema Scope (6 Application Tables Across `0001` & `0002`):**
+  1. `users` (`0001`): `id` (`UUID` PK), `email` (`VARCHAR(320)`, normalized lowercase, `UNIQUE`, indexed), `password_hash` (`VARCHAR(512)` Argon2id PHC string), `display_name` (`VARCHAR(100)`), `is_active` (`BOOLEAN`), `created_at` / `updated_at` (`TIMESTAMPTZ`).
+  2. `user_sessions` (`0001`): `id` (`UUID` PK), `user_id` (`UUID` FK -> `users.id ON DELETE CASCADE`, indexed), `token_hash` (`VARCHAR(64)` SHA-256 digest, `UNIQUE`, indexed), `created_at` / `expires_at` (`TIMESTAMPTZ`), `revoked_at` (`TIMESTAMPTZ`, nullable).
+  3. `financial_profiles` (`0002`): One-to-one with `users` (`user_id` unique FK -> `users.id ON DELETE CASCADE`), optional `preferred_currency` (`VARCHAR(8)`), `explicit_jurisdiction` (`VARCHAR(64)`), exact `NUMERIC(18, 3)` optional monetary fields (`monthly_income`, `monthly_essential_expenses`, `monthly_other_expenses`, `monthly_debt_payments`, `existing_liquid_savings`), `risk_preference` (`VARCHAR(32)`), `personalization_enabled` (`BOOLEAN`, explicit opt-in default `FALSE`), `onboarding_completed_at`, and `created_at` / `updated_at`. Unset monetary columns remain SQL `NULL` (unknown), never defaulting to `0`.
+  4. `financial_goals` (`0002`): Multi-goal child table (`user_id` FK -> `users.id ON DELETE CASCADE`), `goal_name`, `goal_category`, `target_amount` & `current_saved_amount` (`NUMERIC(18, 3)`), `currency`, optional `target_date` (`DATE`), `goal_status`, and timestamps.
+  5. `conversations` (`0002`): Server-owned chat threads (`user_id` FK -> `users.id ON DELETE CASCADE`), `title`, and timestamps.
+  6. `messages` (`0002`): Ordered transcript messages (`conversation_id` FK -> `conversations.id ON DELETE CASCADE`), `role`, `content`, `metadata_json` (`JSONB` storing calculation cards, cited sources, notices, and personalization metadata), `status` (`completed`/`failed`/`truncated`/`cancelled`), `sequence_number` (unique per conversation), partial unique idempotency index on `(conversation_id, role, client_request_id) WHERE client_request_id IS NOT NULL`, and `created_at`.
+- **Personalization & Privacy Guarantees:**
+  - `build_personalization_plan()` selects only topic-relevant fields when `personalization_enabled=true` (separate `monthly_debt_payments` prevents double-counting expenses; explicit current-prompt inputs override saved values without mutating stored profile rows; incompatible currencies trigger a deterministic clarification with `0` LLM calls).
+  - Conversations use 3-phase persistence (`prepare_turn` -> external inference with no DB transaction open -> `persist_completed_exchange` with `FOR UPDATE` + `begin_nested()` savepoint) and filter incomplete turns via `extract_authoritative_completed_history()`.
+  - Every private query scopes by authenticated server-side `user_id` (`404` on unknown or cross-user UUIDs); emails, password hashes, tokens, and internal UUIDs are never sent to Groq or shared BM25 RAG queries.
+- **Strict Separation:** Database ORM models, schemas, and persistence services (`backend/app/db/`, `backend/app/auth/`, `backend/app/services/profile_service.py`, `backend/app/services/conversation_service.py`) are separated cleanly from financial calculators, query routing, and the local financial knowledge base.
 - **Fail-Closed Guarantee:** Missing `DATABASE_URL`, non-PostgreSQL schemes (e.g., `sqlite://`), or unreachable PostgreSQL instances **never** fall back silently to SQLite or temporary in-memory storage at runtime; protected/auth routes fail closed cleanly with `HTTP 503`.
 
 ---
@@ -101,7 +109,7 @@ cd backend
 # Check current migration status
 .\.venv\Scripts\alembic.exe current
 
-# Apply initial Phase 6.1 schema (`users` and `user_sessions`)
+# Apply all Alembic migrations (`0001_initial_users_and_sessions` -> `0002_profiles_and_conversations`)
 .\.venv\Scripts\alembic.exe upgrade head
 
 # View migration history
@@ -115,7 +123,7 @@ To run the real PostgreSQL integration test suite against the isolated `finance_
 
 ```powershell
 $env:TEST_DATABASE_URL="postgresql+asyncpg://finance_copilot_user:CHANGE_ME_STRONG_LOCAL_PW@localhost:5432/finance_copilot_test"
-.\backend\.venv\Scripts\python.exe -m pytest backend\tests\test_db_postgres_integration.py -v
+.\backend\.venv\Scripts\python.exe -m pytest backend\tests\test_db_postgres_integration.py backend\tests\test_phase62_postgres_persistence.py -v
 ```
 
 ---
@@ -181,6 +189,20 @@ SELECT id, email, display_name, is_active, created_at FROM users ORDER BY create
 SELECT id, user_id, left(token_hash, 12) AS token_prefix, created_at, expires_at, revoked_at
 FROM user_sessions
 ORDER BY created_at DESC;
+
+SELECT user_id, preferred_currency, explicit_jurisdiction, monthly_income, monthly_essential_expenses,
+       monthly_other_expenses, monthly_debt_payments, existing_liquid_savings, personalization_enabled
+FROM financial_profiles;
+
+SELECT id, user_id, goal_name, goal_category, target_amount, current_saved_amount, currency, goal_status
+FROM financial_goals
+ORDER BY updated_at DESC;
+
+SELECT c.id, c.user_id, c.title, COUNT(m.id) AS message_count
+FROM conversations c
+LEFT JOIN messages m ON m.conversation_id = c.id
+GROUP BY c.id
+ORDER BY c.updated_at DESC;
 ```
 
 ---
@@ -194,6 +216,7 @@ ORDER BY created_at DESC;
   - `HTTP 429 Too many authentication attempts`: Wait `Retry-After` seconds before retrying sign-in/sign-up.
 - **Documented V1.0 Limitations Before Public Deployment (Phase 7):**
   - No email verification, password-reset email delivery, MFA, or social login yet.
-  - `InMemoryAuthRateLimiter` and `llm_max_session_live_requests` are bounded **per-process** only; multi-worker / public deployment requires shared PostgreSQL or edge rate limiting and shared Groq quota enforcement.
+  - Self-service account deletion and full personal-data export/purge controls (`users` + cascaded Phase 6.2 records) remain required before public launch.
+  - `InMemoryAuthRateLimiter` and `llm_max_session_live_requests` are bounded **per-process** only; multi-worker / public deployment requires shared PostgreSQL or edge rate limiting and shared account-wide Groq quota enforcement.
   - All `20` financial knowledge documents remain `pending_human_review` (`FC-012`) pending manual domain review.
   - Local PostgreSQL binaries (`C:\Program Files\PostgreSQL\19\bin`) may need to be added manually to Windows `PATH` when invoking `psql` directly without its full executable path.
