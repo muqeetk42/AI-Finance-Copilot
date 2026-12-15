@@ -1,6 +1,6 @@
-# Database, Authentication, Profiles & Persistent Conversations Guide (Phases 6.1–6.2)
+# Database, Authentication, Profiles, Conversations & Dashboard Guide (Phases 6.1–6.3)
 
-This document describes Finance Copilot's PostgreSQL persistence architecture across Phases 6.1 and 6.2: individual user accounts, session & CSRF security, financial profiles and goals, persistent server-owned conversations, scoped AI personalization rules, Windows local setup instructions, and debugging workflows.
+This document describes Finance Copilot's PostgreSQL persistence architecture across Phases 6.1–6.3: individual user accounts, session & CSRF security, financial profiles and goals, persistent server-owned conversations, single-flight concurrency deduplication, deterministic dashboard aggregation (`GET /dashboard`), Windows local setup instructions, and debugging workflows.
 
 ---
 
