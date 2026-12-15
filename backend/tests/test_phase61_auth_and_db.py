@@ -707,8 +707,8 @@ async def test_database_manager_session_scope_rolls_back_and_closes_on_exception
 
 
 def test_orm_schema_and_alembic_initial_migration_match_phase61_scope() -> None:
-    # Phase 6.2 added four user-owned persistence tables alongside Phase 6.1's auth tables
-    # (no billing, subscription, or bank-transaction tables).
+    # Phase 6.2 added four user-owned persistence tables; Phase 7 added two PostgreSQL
+    # shared quota & concurrency lease tables (no billing, subscription, or bank tables).
     assert set(Base.metadata.tables.keys()) == {
         "users",
         "user_sessions",
@@ -716,6 +716,8 @@ def test_orm_schema_and_alembic_initial_migration_match_phase61_scope() -> None:
         "financial_goals",
         "conversations",
         "messages",
+        "rate_limit_counters",
+        "llm_concurrency_leases",
     }
 
     users_table = Base.metadata.tables["users"]

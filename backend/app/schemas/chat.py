@@ -110,6 +110,14 @@ class HealthResponse(BaseModel):
         default=False,
         description="True when a PostgreSQL DATABASE_URL setting is configured on the server.",
     )
+    shared_quota_enabled: bool = Field(
+        default=False,
+        description="True when PostgreSQL-backed shared API quota and concurrency limits are active.",
+    )
+    public_registration_enabled: bool = Field(
+        default=True,
+        description="True when open self-registration is enabled; False in controlled demo mode.",
+    )
 
 
 class ConversationHistoryMessage(BaseModel):

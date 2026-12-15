@@ -11,7 +11,8 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import logging
-from urllib.parse import urlsplit, urlunsplit
+import ssl as ssl_module
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -34,11 +35,17 @@ class DatabaseUnavailableError(RuntimeError):
     """Raised when PostgreSQL cannot be reached or fails during session execution."""
 
 
-def normalize_async_database_url(raw_database_url: str) -> str:
-    """Validate and normalize a PostgreSQL URL to use the asyncpg driver.
+def _extract_asyncpg_ssl_and_clean_url(
+    raw_database_url: str,
+    *,
+    configured_ssl_mode: str = "",
+) -> tuple[str, object | None]:
+    """Normalize PostgreSQL URL and translate libpq `sslmode` params cleanly for `asyncpg`.
 
-    Accepts `postgresql+asyncpg://`, `postgresql://`, or `postgres://` URLs and refuses
-    all non-PostgreSQL backends (such as `sqlite://`) to enforce strict fail-closed semantics.
+    Managed PostgreSQL hosts (e.g., Neon, Supabase, Render) commonly supply libpq query
+    parameters such as `sslmode=require` or `channel_binding=require`, which `asyncpg`
+    does not accept directly as URL kwargs. Translating `sslmode` into `connect_args["ssl"]`
+    preserves TLS verification without crashing on startup.
     """
     cleaned_url = raw_database_url.strip()
     if not cleaned_url:
@@ -62,15 +69,53 @@ def normalize_async_database_url(raw_database_url: str) -> str:
             "Invalid PostgreSQL DATABASE_URL format; expected host and database name."
         )
 
-    return urlunsplit(
+    query_pairs = parse_qsl(parsed_url.query, keep_blank_values=False)
+    url_ssl_mode = ""
+    retained_query_pairs: list[tuple[str, str]] = []
+    for key, value in query_pairs:
+        lowered_key = key.strip().lower()
+        if lowered_key == "sslmode":
+            url_ssl_mode = value.strip().lower()
+        elif lowered_key == "channel_binding":
+            # libpq-specific negotiation hint not supported as a keyword arg by asyncpg.
+            continue
+        else:
+            retained_query_pairs.append((key, value))
+
+    effective_ssl_mode = (url_ssl_mode or configured_ssl_mode.strip().lower()).strip()
+    ssl_arg: object | None = None
+    if effective_ssl_mode in {"require", "verify-ca", "verify-full"}:
+        ssl_ctx = ssl_module.create_default_context()
+        if effective_ssl_mode == "require":
+            # Standard libpq `sslmode=require` enforces TLS encryption without custom CA pinning.
+            ssl_ctx.check_hostname = False
+            ssl_ctx.verify_mode = ssl_module.CERT_NONE
+        elif effective_ssl_mode == "verify-ca":
+            ssl_ctx.check_hostname = False
+        ssl_arg = ssl_ctx
+    elif effective_ssl_mode == "disable":
+        ssl_arg = False
+
+    normalized_url = urlunsplit(
         (
             target_scheme,
             parsed_url.netloc,
             parsed_url.path,
-            parsed_url.query,
+            urlencode(retained_query_pairs),
             parsed_url.fragment,
         )
     )
+    return normalized_url, ssl_arg
+
+
+def normalize_async_database_url(raw_database_url: str) -> str:
+    """Validate and normalize a PostgreSQL URL to use the asyncpg driver.
+
+    Accepts `postgresql+asyncpg://`, `postgresql://`, or `postgres://` URLs and refuses
+    all non-PostgreSQL backends (such as `sqlite://`) to enforce strict fail-closed semantics.
+    """
+    normalized_url, _ = _extract_asyncpg_ssl_and_clean_url(raw_database_url)
+    return normalized_url
 
 
 class DatabaseManager:
@@ -92,19 +137,29 @@ class DatabaseManager:
             return self._session_factory
 
         try:
-            async_database_url = normalize_async_database_url(self._settings.database_url)
+            async_database_url, ssl_arg = _extract_asyncpg_ssl_and_clean_url(
+                self._settings.database_url,
+                configured_ssl_mode=getattr(self._settings, "db_ssl_mode", ""),
+            )
         except DatabaseConfigurationError as config_exc:
             # Map missing/invalid DB URL to DatabaseUnavailableError so HTTP handlers return 503.
             raise DatabaseUnavailableError(
                 "Authentication database is not configured or cannot be reached."
             ) from config_exc
 
+        connect_args: dict[str, object] = {
+            "timeout": self._settings.db_connect_timeout_seconds,
+        }
+        if ssl_arg is not None:
+            connect_args["ssl"] = ssl_arg
+
         self._engine = create_async_engine(
             async_database_url,
             pool_pre_ping=True,
+            pool_recycle=1800,
             pool_size=self._settings.db_pool_size,
             max_overflow=self._settings.db_max_overflow,
-            connect_args={"timeout": self._settings.db_connect_timeout_seconds},
+            connect_args=connect_args,
         )
         self._session_factory = async_sessionmaker(
             bind=self._engine,

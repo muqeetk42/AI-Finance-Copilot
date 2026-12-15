@@ -226,9 +226,9 @@ class ApplicationSettings:
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.6.3"
+        self.application_version: str = "1.0.0"
         self.current_phase: str = (
-            "Phase 6.3 - Dashboard, Premium UI/UX and Final Application Integration"
+            "Phase 7 - Deployment, Final Verification and V1.0 Completion"
         )
 
         # Server environment and local host defaults.
@@ -416,6 +416,113 @@ class ApplicationSettings:
             minimum_value=10,
             maximum_value=86400,
         )
+
+        # Phase 7 PostgreSQL-backed shared quota & concurrency settings (FC-016).
+        # Note: Application counters track Finance Copilot dispatches only and cannot know
+        # remaining Groq account quota if another application shares the same API key.
+        requested_shared_quota = _parse_boolean_env(
+            "ENABLE_SHARED_QUOTA_ENFORCEMENT",
+            default_value=True,
+        )
+        if not requested_shared_quota and not is_local_dev:
+            logger.warning(
+                "ENABLE_SHARED_QUOTA_ENFORCEMENT=false is disallowed outside local dev/test; enforcing True."
+            )
+            self.enable_shared_quota_enforcement: bool = True
+        else:
+            self.enable_shared_quota_enforcement = requested_shared_quota
+
+        self.quota_user_hourly_inference_limit: int = _parse_int_env(
+            "QUOTA_USER_HOURLY_INFERENCE_LIMIT",
+            default_value=20,
+            minimum_value=1,
+            maximum_value=1000,
+        )
+        self.quota_user_daily_inference_limit: int = _parse_int_env(
+            "QUOTA_USER_DAILY_INFERENCE_LIMIT",
+            default_value=60,
+            minimum_value=1,
+            maximum_value=5000,
+        )
+        self.quota_global_hourly_inference_limit: int = _parse_int_env(
+            "QUOTA_GLOBAL_HOURLY_INFERENCE_LIMIT",
+            default_value=120,
+            minimum_value=1,
+            maximum_value=10000,
+        )
+        self.quota_global_daily_inference_limit: int = _parse_int_env(
+            "QUOTA_GLOBAL_DAILY_INFERENCE_LIMIT",
+            default_value=500,
+            minimum_value=1,
+            maximum_value=50000,
+        )
+        self.quota_max_concurrent_inferences: int = _parse_int_env(
+            "QUOTA_MAX_CONCURRENT_INFERENCES",
+            default_value=4,
+            minimum_value=1,
+            maximum_value=50,
+        )
+        self.quota_max_concurrent_per_user: int = _parse_int_env(
+            "QUOTA_MAX_CONCURRENT_PER_USER",
+            default_value=2,
+            minimum_value=1,
+            maximum_value=10,
+        )
+
+        # Phase 7 deployment hardening flags.
+        # Set ALLOW_PUBLIC_REGISTRATION=false for controlled/invite-only portfolio demos.
+        self.allow_public_registration: bool = _parse_boolean_env(
+            "ALLOW_PUBLIC_REGISTRATION",
+            default_value=True,
+        )
+        # Only honor X-Forwarded-For when deployed behind a single trusted reverse proxy.
+        self.trust_proxy_headers: bool = _parse_boolean_env(
+            "TRUST_PROXY_HEADERS",
+            default_value=False,
+        )
+        raw_db_ssl_mode = os.getenv("DB_SSL_MODE", "").strip().lower()
+        if raw_db_ssl_mode not in {"", "disable", "prefer", "require", "verify-ca", "verify-full"}:
+            logger.warning("Unsupported DB_SSL_MODE='%s'; ignoring custom SSL override.", raw_db_ssl_mode)
+            raw_db_ssl_mode = ""
+        self.db_ssl_mode: str = raw_db_ssl_mode
+
+    def validate_production_configuration(self) -> None:
+        """Fail closed at startup when non-local environments lack essential production settings."""
+        if self.is_local_dev_or_test_environment:
+            return
+
+        errors: list[str] = []
+        if not self.database_configured:
+            errors.append("DATABASE_URL must be configured with a PostgreSQL connection string.")
+        else:
+            parsed_db = urlsplit(self.database_url)
+            if parsed_db.scheme.lower() not in {"postgres", "postgresql", "postgresql+asyncpg"}:
+                errors.append("DATABASE_URL must use a PostgreSQL scheme in production.")
+
+        if not self.allowed_cors_origins:
+            errors.append("CORS_ORIGINS must define at least one explicit trusted origin in production.")
+        elif any(origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1") for origin in self.allowed_cors_origins):
+            errors.append("CORS_ORIGINS must not include localhost/127.0.0.1 origins in production.")
+
+        if self.llm_provider == "mock":
+            errors.append("LLM_PROVIDER='mock' is disallowed outside local dev/test environments.")
+        elif self.llm_provider == "groq" and not self.has_valid_groq_api_key:
+            errors.append("GROQ_API_KEY must be configured with a valid server-side key in production.")
+
+        if not self.effective_auth_cookie_secure:
+            errors.append("Secure authentication cookies must remain enabled in production.")
+
+        if self.knowledge_retrieval_policy != "strict":
+            errors.append("KNOWLEDGE_RETRIEVAL_POLICY must remain 'strict' in production.")
+
+        if not self.enable_shared_quota_enforcement:
+            errors.append("ENABLE_SHARED_QUOTA_ENFORCEMENT must remain enabled in production.")
+
+        if errors:
+            raise RuntimeError(
+                "Refusing to start Finance Copilot in non-local environment "
+                f"(APP_ENV='{self.environment_name}'): " + " ".join(errors)
+            )
 
     @property
     def is_local_dev_or_test_environment(self) -> bool:

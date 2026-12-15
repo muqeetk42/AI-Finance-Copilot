@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.account_routes import account_router
 from app.api.auth_routes import auth_router
 from app.api.conversation_routes import conversation_router
 from app.api.profile_routes import profile_router
@@ -26,10 +27,12 @@ from app.core.config import ApplicationSettings, application_settings
 from app.db.session import DatabaseManager
 from app.llm.base import LLMProviderError
 from app.schemas.chat import ErrorResponse
+from app.services.account_service import AccountService
 from app.services.chat_service import ChatService
 from app.services.conversation_service import ConversationService
 from app.services.dashboard_service import DashboardService
 from app.services.profile_service import ProfileService
+from app.services.quota_service import PostgresAuthRateLimiter, SharedQuotaService
 
 # Configure concise structured logging for operational visibility (never logs secrets).
 logging.basicConfig(
@@ -49,6 +52,8 @@ def create_application(
     profile_service: ProfileService | None = None,
     conversation_service: ConversationService | None = None,
     dashboard_service: DashboardService | None = None,
+    quota_service: SharedQuotaService | None = None,
+    account_service: AccountService | None = None,
 ) -> FastAPI:
     """Instantiate and configure the FastAPI ASGI application.
 
@@ -57,11 +62,15 @@ def create_application(
     or mock storage in production when PostgreSQL is unavailable.
     """
     active_settings = settings or application_settings
-    active_chat_service = chat_service or ChatService(settings=active_settings)
+
+    # Fail closed on real non-local startup when essential production config is missing/unsafe.
+    if auth_repository is None and chat_service is None:
+        active_settings.validate_production_configuration()
+
     active_db_manager = database_manager or DatabaseManager(settings=active_settings)
 
     # When offline tests inject an in-memory auth repository without an isolated
-    # test `database_manager`, prevent profile/conversation services from touching `.env` DBs.
+    # test `database_manager`, prevent persistence/quota services from touching `.env` DBs.
     if auth_repository is not None and database_manager is None:
         offline_settings = copy.copy(active_settings)
         offline_settings.database_url = ""
@@ -69,12 +78,36 @@ def create_application(
     else:
         persistence_db_manager = active_db_manager
 
+    active_quota_service = quota_service or SharedQuotaService(
+        database_manager=persistence_db_manager,
+        settings=active_settings,
+    )
+
+    if chat_service is not None:
+        active_chat_service = chat_service
+        if active_quota_service.is_active:
+            active_chat_service.attach_quota_service(active_quota_service)
+    else:
+        active_chat_service = ChatService(
+            settings=active_settings,
+            quota_service=active_quota_service,
+        )
+
     active_auth_repository: AuthRepository = auth_repository or PostgresAuthRepository(
         active_db_manager
+    )
+    active_auth_rate_limiter = (
+        PostgresAuthRateLimiter(
+            database_manager=persistence_db_manager,
+            settings=active_settings,
+        )
+        if persistence_db_manager.is_configured
+        else None
     )
     active_auth_service = auth_service or AuthService(
         repository=active_auth_repository,
         settings=active_settings,
+        rate_limiter=active_auth_rate_limiter,
     )
     active_profile_service = profile_service or ProfileService(persistence_db_manager)
     active_conversation_service = conversation_service or ConversationService(
@@ -84,10 +117,17 @@ def create_application(
         profile_service=active_profile_service,
         conversation_service=active_conversation_service,
     )
+    active_account_service = account_service or AccountService(
+        auth_service=active_auth_service,
+        profile_service=active_profile_service,
+        conversation_service=active_conversation_service,
+    )
 
     @asynccontextmanager
     async def application_lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         """Manage startup wiring and clean shutdown of async provider & DB pools."""
+        if auth_repository is None:
+            active_settings.validate_production_configuration()
         app_instance.state.settings = active_settings
         app_instance.state.chat_service = active_chat_service
         app_instance.state.database_manager = active_db_manager
@@ -95,6 +135,8 @@ def create_application(
         app_instance.state.profile_service = active_profile_service
         app_instance.state.conversation_service = active_conversation_service
         app_instance.state.dashboard_service = active_dashboard_service
+        app_instance.state.quota_service = active_quota_service
+        app_instance.state.account_service = active_account_service
         try:
             yield
         finally:
@@ -102,17 +144,22 @@ def create_application(
             await persistence_db_manager.dispose()
             await active_db_manager.dispose()
 
+    expose_interactive_docs = active_settings.is_local_dev_or_test_environment
     fastapi_app = FastAPI(
         title=active_settings.application_name,
         version=active_settings.application_version,
         description=(
-            "Phase 6.3 backend API for Finance Copilot. Combines PostgreSQL-backed user "
-            "accounts, deterministic financial dashboard summaries, financial profiles, financial goals, "
-            "and persistent conversations with scoped personalization, HttpOnly cookie authentication, "
-            "swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling "
-            "over five deterministic Python financial calculators, deterministic financial query routing, "
-            "and local BM25 RAG."
+            "Finance Copilot V1.0 backend API. Combines PostgreSQL-backed user accounts, "
+            "shared PostgreSQL API quota and concurrency protection, account data export and "
+            "self-service deletion, deterministic financial dashboard summaries, financial profiles, "
+            "financial goals, and persistent conversations with scoped personalization, HttpOnly "
+            "cookie authentication, swappable open-weight LLM integration (Groq or offline mock), "
+            "bounded native tool calling over five deterministic Python financial calculators, "
+            "deterministic financial query routing, and local BM25 RAG."
         ),
+        docs_url="/docs" if expose_interactive_docs else None,
+        redoc_url="/redoc" if expose_interactive_docs else None,
+        openapi_url="/openapi.json" if expose_interactive_docs else None,
         lifespan=application_lifespan,
     )
 
@@ -124,6 +171,17 @@ def create_application(
     fastapi_app.state.profile_service = active_profile_service
     fastapi_app.state.conversation_service = active_conversation_service
     fastapi_app.state.dashboard_service = active_dashboard_service
+    fastapi_app.state.quota_service = active_quota_service
+    fastapi_app.state.account_service = active_account_service
+
+    # Attach defensive browser security headers across all responses.
+    @fastapi_app.middleware("http")
+    async def attach_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
 
     # Enable credentialed CORS strictly for explicit trusted origins, permitting `X-CSRF-Token`
     # and exposing `Retry-After` for login/AI rate-limit feedback.
@@ -234,9 +292,10 @@ def create_application(
             content=error_payload.model_dump(),
         )
 
-    # Register modular route handlers (`/health`, `/chat`, `/auth/*`, `/profile`, `/goals`, `/conversations`).
+    # Register modular route handlers (`/health`, `/chat`, `/auth/*`, `/account/*`, `/profile`, `/goals`, `/conversations`).
     fastapi_app.include_router(api_router)
     fastapi_app.include_router(auth_router)
+    fastapi_app.include_router(account_router)
     fastapi_app.include_router(profile_router)
     fastapi_app.include_router(conversation_router)
 

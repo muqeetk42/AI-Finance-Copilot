@@ -15,6 +15,7 @@ from app.services.conversation_service import ConversationService
 from app.services.dashboard_service import DashboardService
 from app.services.personalization import PersonalizationPlan, build_personalization_plan
 from app.services.profile_service import ProfileService, ResourceNotFoundError
+from app.services.quota_service import active_inference_user_id
 
 
 def get_chat_service(request: Request) -> ChatService:
@@ -97,11 +98,15 @@ async def _execute_authenticated_chat_turn_core(
         ) from exc
 
     # Phase 2 (NO open DB transaction): run routing, calculators, RAG, and bounded inference.
-    chat_response = await chat_service.generate_chat_response(
-        user_message=user_message,
-        conversation_history=effective_history,
-        personalization_plan=personalization_plan,
-    )
+    user_context_token = active_inference_user_id.set(user_id)
+    try:
+        chat_response = await chat_service.generate_chat_response(
+            user_message=user_message,
+            conversation_history=effective_history,
+            personalization_plan=personalization_plan,
+        )
+    finally:
+        active_inference_user_id.reset(user_context_token)
 
     # Phase 3 (Short DB Tx #2): persist user + assistant turn atomically when conversation_id is active.
     if conversation_id is not None:
@@ -175,6 +180,10 @@ async def execute_authenticated_chat_turn(
         if not flight_future.done():
             flight_future.set_result(response)
         return response
+    except asyncio.CancelledError:
+        if not flight_future.done():
+            flight_future.cancel()
+        raise
     except BaseException as exc:
         if not flight_future.done():
             flight_future.set_exception(exc)

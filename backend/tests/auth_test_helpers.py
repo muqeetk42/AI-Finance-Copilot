@@ -144,6 +144,22 @@ class InMemoryAuthRepository:
                     count += 1
             return count
 
+    async def delete_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        revoked_at: datetime,
+    ) -> bool:
+        async with self._lock:
+            existing = self._users_by_id.pop(user_id, None)
+            if existing is None:
+                return False
+            self._user_ids_by_email.pop(existing.email, None)
+            for token_hash, sess in list(self._sessions_by_token_hash.items()):
+                if sess.user_id == user_id:
+                    self._sessions_by_token_hash.pop(token_hash, None)
+            return True
+
     # ------------------------------------------------------------------
     # Test-only inspection and mutation helpers
     # ------------------------------------------------------------------

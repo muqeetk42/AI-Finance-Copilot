@@ -310,6 +310,46 @@ class ConversationService:
             ).scalar_one()
             return int(count_val)
 
+    async def export_all_conversations_with_messages(
+        self,
+        user_id: uuid.UUID,
+    ) -> list[tuple[Conversation, list[PersistedMessageResponse]]]:
+        """Load all conversations and ordered messages owned strictly by `user_id` for JSON export."""
+        async with self._db.session_scope() as session:
+            conversations = list(
+                (
+                    await session.execute(
+                        select(Conversation)
+                        .where(Conversation.user_id == user_id)
+                        .order_by(Conversation.created_at.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not conversations:
+                return []
+
+            conv_ids = [conv.id for conv in conversations]
+            messages = list(
+                (
+                    await session.execute(
+                        select(Message)
+                        .where(Message.conversation_id.in_(conv_ids))
+                        .order_by(Message.conversation_id.asc(), Message.sequence_number.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            messages_by_conv: dict[uuid.UUID, list[PersistedMessageResponse]] = {
+                cid: [] for cid in conv_ids
+            }
+            for msg in messages:
+                messages_by_conv[msg.conversation_id].append(self._to_message_response(msg))
+
+            return [(conv, messages_by_conv[conv.id]) for conv in conversations]
+
     @staticmethod
     def _to_summary(conv: Conversation, message_count: int) -> ConversationSummaryResponse:
         return ConversationSummaryResponse(

@@ -78,6 +78,7 @@ from app.services.financial_query_service import (
 )
 from app.services.grounded_answer_service import GroundedAnswerService
 from app.services.personalization import PersonalizationPlan
+from app.services.quota_service import QuotaEnforcedLLMProvider, SharedQuotaService
 from app.services.query_router import FinancialQueryRouter
 from app.services.route_models import QueryRoute, RoutedQueryResult
 from app.services.tool_orchestrator import (
@@ -247,6 +248,13 @@ def _raise_provider_error_by_code(
         raise LLMAuthenticationError(message)
     if code == "configuration_error":
         raise LLMConfigurationError(message)
+    if code == "quota_service_unavailable":
+        raise LLMProviderError(
+            message,
+            http_status_code=503,
+            error_title="Service Unavailable",
+            error_code="quota_service_unavailable",
+        )
     if code == "rate_limit_exceeded":
         raise LLMRateLimitError(message, rate_limit_info=rate_limit_info)
     if code == "request_timeout":
@@ -286,6 +294,7 @@ _UPSTREAM_PROVIDER_ERROR_CODES: frozenset[str] = frozenset(
     {
         "authentication_error",
         "configuration_error",
+        "quota_service_unavailable",
         "rate_limit_exceeded",
         "request_timeout",
         "network_error",
@@ -316,9 +325,13 @@ class ChatService:
         as_of_date: date | None = None,
         evidence_context_config: EvidenceContextConfig | None = None,
         on_evidence_context_built: Callable[[BuiltEvidenceContext], None] | None = None,
+        quota_service: SharedQuotaService | None = None,
     ) -> None:
         self._settings: ApplicationSettings = settings or application_settings
-        self._llm_provider: BaseLLMProvider | None = llm_provider
+        self._quota_service: SharedQuotaService | None = quota_service
+        self._llm_provider: BaseLLMProvider | None = (
+            self._wrap_provider_with_quota(llm_provider) if llm_provider is not None else None
+        )
         self._tool_registry: ToolRegistry | None = tool_registry
         self._tool_dispatcher: ToolDispatcher | None = tool_dispatcher
         self._knowledge_retriever: LocalKnowledgeRetriever | None = knowledge_retriever
@@ -336,11 +349,38 @@ class ChatService:
         self._query_service: FinancialQueryService | None = None
         self._knowledge_init_lock: asyncio.Lock | None = None
 
+    def _wrap_provider_with_quota(self, provider: BaseLLMProvider) -> BaseLLMProvider:
+        """Wrap an LLM provider once with SharedQuotaService when active."""
+        if self._quota_service is None or isinstance(provider, QuotaEnforcedLLMProvider):
+            return provider
+        return QuotaEnforcedLLMProvider(
+            delegate=provider,
+            quota_service=self._quota_service,
+        )
+
+    def attach_quota_service(self, quota_service: SharedQuotaService) -> None:
+        """Attach a PostgreSQL SharedQuotaService after construction (idempotent)."""
+        if self._quota_service is quota_service:
+            return
+        self._quota_service = quota_service
+        if self._llm_provider is not None and not isinstance(
+            self._llm_provider, QuotaEnforcedLLMProvider
+        ):
+            self._llm_provider = QuotaEnforcedLLMProvider(
+                delegate=self._llm_provider,
+                quota_service=quota_service,
+            )
+            # Reset lazily cached orchestrators so they reference the quota-enforced provider.
+            self._tool_orchestrator = None
+            self._grounded_service = None
+            self._query_service = None
+
     def _get_or_create_provider(self) -> BaseLLMProvider:
         """Return the active provider, creating it strictly from config if not yet built."""
         if self._llm_provider is None:
             # Never silently fall back to MockLLMProvider if Groq config is missing/invalid.
-            self._llm_provider = create_llm_provider(self._settings)
+            raw_provider = create_llm_provider(self._settings)
+            self._llm_provider = self._wrap_provider_with_quota(raw_provider)
         return self._llm_provider
 
     def _get_or_create_tool_orchestrator(self) -> FinancialToolOrchestrator:
@@ -548,6 +588,10 @@ class ChatService:
             knowledge_retrieval_enabled=self._settings.effective_knowledge_retrieval_enabled,
             knowledge_retrieval_policy=policy_literal,
             database_configured=self._settings.database_configured,
+            shared_quota_enabled=bool(
+                self._quota_service is not None and self._quota_service.is_active
+            ),
+            public_registration_enabled=self._settings.allow_public_registration,
         )
 
     def _map_orchestration_to_chat_response(

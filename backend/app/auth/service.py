@@ -13,7 +13,9 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import inspect
 import logging
+from typing import Any
 import uuid
 
 from email_validator import EmailNotValidError, validate_email
@@ -41,6 +43,10 @@ class AuthInputValidationError(ValueError):
 
 class RegistrationConflictError(RuntimeError):
     """Raised when registration conflicts with an existing account safely without leaking details."""
+
+
+class RegistrationDisabledError(RuntimeError):
+    """Raised when public self-registration is disabled for a controlled demonstration."""
 
 
 class InvalidCredentialsError(RuntimeError):
@@ -128,6 +134,13 @@ def _to_authenticated_user(user_record: UserRecord) -> AuthenticatedUser:
     )
 
 
+async def _maybe_await(value: Any) -> Any:
+    """Support both sync InMemoryAuthRateLimiter and async PostgresAuthRateLimiter seamlessly."""
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
 class AuthService:
     """Coordinates validation, Argon2id hashing, session persistence, and lookup."""
 
@@ -136,11 +149,11 @@ class AuthService:
         *,
         repository: AuthRepository,
         settings: ApplicationSettings,
-        rate_limiter: InMemoryAuthRateLimiter | None = None,
+        rate_limiter: Any | None = None,
     ) -> None:
         self._repository = repository
         self._settings = settings
-        self._rate_limiter = rate_limiter or InMemoryAuthRateLimiter(
+        self._rate_limiter: Any = rate_limiter or InMemoryAuthRateLimiter(
             max_attempts=settings.auth_login_rate_limit_max_attempts,
             window_seconds=settings.auth_login_rate_limit_window_seconds,
         )
@@ -173,15 +186,20 @@ class AuthService:
         client_ip: str = "unknown",
     ) -> AuthSessionResult:
         """Create an inactive-resistant individual account and open an authenticated session."""
+        if not self._settings.allow_public_registration:
+            raise RegistrationDisabledError(
+                "Public self-registration is currently disabled for this controlled demonstration."
+            )
+
         ip_key = f"register_ip:{client_ip or 'unknown'}"
-        self._rate_limiter.check_allowed((ip_key,))
+        await _maybe_await(self._rate_limiter.check_allowed((ip_key,)))
 
         cleaned_name = validate_display_name(display_name)
         normalized_email = normalize_and_validate_email(email)
         validated_password = validate_password_policy(password)
 
         # Charge registration attempt against the per-IP bucket to bound scripted sign-up spam.
-        self._rate_limiter.record_attempt((ip_key,))
+        await _maybe_await(self._rate_limiter.record_attempt((ip_key,)))
 
         # Run memory-hard Argon2id hashing on a worker thread so the ASGI loop never blocks.
         password_hash = await asyncio.to_thread(hash_password, validated_password)
@@ -214,20 +232,20 @@ class AuthService:
         ip_key = f"login_ip:{safe_ip}"
         account_key = f"login_acct:{safe_ip}:{raw_email_key}"
 
-        self._rate_limiter.check_allowed((ip_key, account_key))
+        await _maybe_await(self._rate_limiter.check_allowed((ip_key, account_key)))
 
         try:
             normalized_email = normalize_and_validate_email(email)
         except AuthInputValidationError as exc:
-            self._rate_limiter.record_attempt((ip_key, account_key))
+            await _maybe_await(self._rate_limiter.record_attempt((ip_key, account_key)))
             await asyncio.to_thread(verify_dummy_password, password)
             raise InvalidCredentialsError("Invalid email or password.") from exc
 
         account_key = f"login_acct:{safe_ip}:{normalized_email}"
-        self._rate_limiter.check_allowed((ip_key, account_key))
+        await _maybe_await(self._rate_limiter.check_allowed((ip_key, account_key)))
 
         if not password or not password.strip():
-            self._rate_limiter.record_attempt((ip_key, account_key))
+            await _maybe_await(self._rate_limiter.record_attempt((ip_key, account_key)))
             await asyncio.to_thread(verify_dummy_password, "placeholder-timing-check")
             raise InvalidCredentialsError("Invalid email or password.")
 
@@ -235,7 +253,7 @@ class AuthService:
         if existing_user is None or not existing_user.is_active:
             # Perform dummy Argon2id verification so invalid/disabled accounts match valid timing.
             await asyncio.to_thread(verify_dummy_password, password)
-            self._rate_limiter.record_attempt((ip_key, account_key))
+            await _maybe_await(self._rate_limiter.record_attempt((ip_key, account_key)))
             raise InvalidCredentialsError("Invalid email or password.")
 
         password_matches = await asyncio.to_thread(
@@ -244,12 +262,47 @@ class AuthService:
             password,
         )
         if not password_matches:
-            self._rate_limiter.record_attempt((ip_key, account_key))
+            await _maybe_await(self._rate_limiter.record_attempt((ip_key, account_key)))
             raise InvalidCredentialsError("Invalid email or password.")
 
         # Reset the failure bucket for this account+IP upon legitimate sign-in.
-        self._rate_limiter.reset_key(account_key)
+        await _maybe_await(self._rate_limiter.reset_key(account_key))
         return await self._issue_session_for_user(existing_user)
+
+    async def delete_account_with_reauth(
+        self,
+        *,
+        user_id: uuid.UUID,
+        password: str,
+        client_ip: str = "unknown",
+    ) -> bool:
+        """Reauthenticate via Argon2id, revoke sessions, and permanently delete the user account."""
+        safe_ip = client_ip or "unknown"
+        delete_key = f"delete_acct:{safe_ip}:{user_id}"
+        await _maybe_await(self._rate_limiter.check_allowed((delete_key,)))
+
+        if not password or not password.strip():
+            await _maybe_await(self._rate_limiter.record_attempt((delete_key,)))
+            await asyncio.to_thread(verify_dummy_password, "placeholder-timing-check")
+            raise InvalidCredentialsError("Current password verification failed.")
+
+        user_record = await self._repository.get_user_by_id(user_id)
+        if user_record is None or not user_record.is_active:
+            await asyncio.to_thread(verify_dummy_password, password)
+            await _maybe_await(self._rate_limiter.record_attempt((delete_key,)))
+            raise InvalidCredentialsError("Current password verification failed.")
+
+        password_matches = await asyncio.to_thread(
+            verify_password,
+            user_record.password_hash,
+            password,
+        )
+        if not password_matches:
+            await _maybe_await(self._rate_limiter.record_attempt((delete_key,)))
+            raise InvalidCredentialsError("Current password verification failed.")
+
+        await _maybe_await(self._rate_limiter.reset_key(delete_key))
+        return await self._repository.delete_user(user_id, revoked_at=_utc_now())
 
     async def get_authenticated_user(
         self, raw_session_token: str | None

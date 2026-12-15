@@ -29,11 +29,16 @@ from app.db.models import (  # noqa: F401, E402  (register all ORM models)
     Conversation,
     FinancialGoal,
     FinancialProfile,
+    LLMConcurrencyLease,
     Message,
+    RateLimitCounter,
     User,
     UserSession,
 )
-from app.db.session import normalize_async_database_url  # noqa: E402
+from app.db.session import (  # noqa: E402
+    _extract_asyncpg_ssl_and_clean_url,
+    normalize_async_database_url,
+)
 
 config = context.config
 
@@ -83,14 +88,24 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Connect to PostgreSQL via SQLAlchemy AsyncEngine and apply pending migrations."""
-    resolved_url = _resolve_migration_database_url()
+    configured_option = config.get_main_option("sqlalchemy.url")
+    raw_url = configured_option or os.getenv("DATABASE_URL", "")
+    resolved_url, ssl_arg = _extract_asyncpg_ssl_and_clean_url(
+        raw_url,
+        configured_ssl_mode=os.getenv("DB_SSL_MODE", ""),
+    )
     configuration_section = config.get_section(config.config_ini_section, {})
     configuration_section["sqlalchemy.url"] = resolved_url
+
+    connect_args: dict[str, object] = {}
+    if ssl_arg is not None:
+        connect_args["ssl"] = ssl_arg
 
     connectable = async_engine_from_config(
         configuration_section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     try:

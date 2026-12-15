@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 6.3 backend API for Finance Copilot. Combines PostgreSQL-backed user accounts, deterministic financial dashboard summaries, financial profiles, financial goals, and persistent conversations with scoped personalization, HttpOnly cookie authentication, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, deterministic financial query routing, and local BM25 RAG.",
-    "version": "0.6.3"
+    "description": "Finance Copilot V1.0 backend API. Combines PostgreSQL-backed user accounts, shared PostgreSQL API quota and concurrency protection, account data export and self-service deletion, deterministic financial dashboard summaries, financial profiles, financial goals, and persistent conversations with scoped personalization, HttpOnly cookie authentication, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, deterministic financial query routing, and local BM25 RAG.",
+    "version": "1.0.0"
   },
   "paths": {
     "/health": {
@@ -387,6 +387,130 @@
           },
           "503": {
             "description": "Authentication database unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/export": {
+      "get": {
+        "tags": [
+          "Account & Privacy"
+        ],
+        "summary": "Export the signed-in user's profile, financial goals, and saved conversations as JSON",
+        "description": "Return strictly owned user data without password hashes or session token digests.",
+        "operationId": "export_my_account_data_account_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDataExportResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/account/delete": {
+      "post": {
+        "tags": [
+          "Account & Privacy"
+        ],
+        "summary": "Permanently delete the signed-in user account after password reauthentication",
+        "description": "Reauthenticate password, verify explicit confirmation, cascade-delete records, and clear cookies.",
+        "operationId": "delete_my_account_account_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountDeleteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated or password verification failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Explicit confirmation phrase missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many verification attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database service unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1427,6 +1551,155 @@
   },
   "components": {
     "schemas": {
+      "AccountDataExportResponse": {
+        "properties": {
+          "exported_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Exported At",
+            "description": "UTC timestamp when this data export was generated."
+          },
+          "privacy_notice": {
+            "type": "string",
+            "title": "Privacy Notice",
+            "description": "Summary of exported scope and excluded credential fields.",
+            "default": "This export contains only your own stored Finance Copilot account profile, optional financial baseline, financial goals, and saved conversation history. Password hashes, raw session tokens, session-token hashes, and internal server credentials are never included."
+          },
+          "retention_and_external_ai_notice": {
+            "type": "string",
+            "title": "Retention And External Ai Notice",
+            "description": "Honest explanation of backup retention and external AI provider boundaries.",
+            "default": "Deleting your account permanently removes your active user record, sessions, financial profile, goals, conversations, and messages from the application database immediately. Routine database backups follow host backup retention schedules before automatic expiration. Deleting your local account does not automatically delete prompts or minimal non-PII financial context already transmitted during prior AI sessions to the external Groq inference provider."
+          },
+          "account": {
+            "$ref": "#/components/schemas/AuthUserResponse",
+            "description": "Public account metadata (never contains password hashes or session tokens)."
+          },
+          "financial_profile": {
+            "$ref": "#/components/schemas/FinancialProfileResponse",
+            "description": "Stored optional financial profile and personalization consent settings."
+          },
+          "financial_goals": {
+            "items": {
+              "$ref": "#/components/schemas/FinancialGoalResponse"
+            },
+            "type": "array",
+            "title": "Financial Goals",
+            "description": "All financial goals owned by the signed-in user."
+          },
+          "conversations": {
+            "items": {
+              "$ref": "#/components/schemas/AccountExportConversationItem"
+            },
+            "type": "array",
+            "title": "Conversations",
+            "description": "All saved conversations and ordered messages owned by the signed-in user."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "exported_at",
+          "account",
+          "financial_profile"
+        ],
+        "title": "AccountDataExportResponse",
+        "description": "Complete JSON export of the signed-in user's stored Finance Copilot data."
+      },
+      "AccountDeleteRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "description": "Current account password required for explicit reauthentication."
+          },
+          "confirmation_text": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Confirmation Text",
+            "description": "Explicit confirmation phrase (`DELETE MY ACCOUNT`)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "password",
+          "confirmation_text"
+        ],
+        "title": "AccountDeleteRequest",
+        "description": "Reauthenticated request payload to permanently delete the signed-in user account."
+      },
+      "AccountDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "description": "True when the account, active sessions, and owned database records were deleted.",
+            "default": true
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Confirmation message summarizing account removal."
+          },
+          "backup_and_external_ai_notice": {
+            "type": "string",
+            "title": "Backup And External Ai Notice",
+            "description": "Disclosure covering database backup retention and external AI providers.",
+            "default": "Deleting your account permanently removes your active user record, sessions, financial profile, goals, conversations, and messages from the application database immediately. Routine database backups follow host backup retention schedules before automatic expiration. Deleting your local account does not automatically delete prompts or minimal non-PII financial context already transmitted during prior AI sessions to the external Groq inference provider."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "AccountDeleteResponse",
+        "description": "Confirmation payload returned after permanently deleting the user account and sessions."
+      },
+      "AccountExportConversationItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/PersistedMessageResponse"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AccountExportConversationItem",
+        "description": "Single user-owned conversation and its ordered messages inside a data export."
+      },
       "AuthSessionResponse": {
         "properties": {
           "user": {
@@ -4089,6 +4362,18 @@
             "title": "Database Configured",
             "description": "True when a PostgreSQL DATABASE_URL setting is configured on the server.",
             "default": false
+          },
+          "shared_quota_enabled": {
+            "type": "boolean",
+            "title": "Shared Quota Enabled",
+            "description": "True when PostgreSQL-backed shared API quota and concurrency limits are active.",
+            "default": false
+          },
+          "public_registration_enabled": {
+            "type": "boolean",
+            "title": "Public Registration Enabled",
+            "description": "True when open self-registration is enabled; False in controlled demo mode.",
+            "default": true
           }
         },
         "type": "object",

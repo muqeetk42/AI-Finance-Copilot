@@ -20,8 +20,10 @@ from app.auth.service import (
     AuthInputValidationError,
     InvalidCredentialsError,
     RegistrationConflictError,
+    RegistrationDisabledError,
 )
 from app.auth.tokens import generate_opaque_token
+from app.core.config import ApplicationSettings
 from app.db.session import DatabaseUnavailableError
 from app.schemas.auth import (
     AuthSessionResponse,
@@ -35,8 +37,19 @@ from app.schemas.chat import ErrorResponse
 auth_router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-def _extract_client_ip(request: Request) -> str:
-    """Resolve the direct TCP peer IP without trusting spoofable forwarding headers."""
+def _extract_client_ip(
+    request: Request,
+    *,
+    settings: ApplicationSettings | None = None,
+) -> str:
+    """Resolve client IP, honoring X-Forwarded-For ONLY when explicitly behind a trusted proxy."""
+    if settings is not None and settings.trust_proxy_headers:
+        forwarded_for = (request.headers.get("x-forwarded-for") or "").strip()
+        if forwarded_for:
+            # First non-empty hop appended by the ingress reverse proxy.
+            first_hop = forwarded_for.split(",", 1)[0].strip()
+            if first_hop and len(first_hop) <= 64:
+                return first_hop
     if request.client is not None and request.client.host:
         return request.client.host
     return "unknown"
@@ -80,8 +93,13 @@ async def register_user(
             display_name=payload.display_name,
             email=payload.email,
             password=payload.password,
-            client_ip=_extract_client_ip(request),
+            client_ip=_extract_client_ip(request, settings=settings),
         )
+    except RegistrationDisabledError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     except AuthRateLimitError as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -143,7 +161,7 @@ async def login_user(
         session_result = await auth_service.login(
             email=payload.email,
             password=payload.password,
-            client_ip=_extract_client_ip(request),
+            client_ip=_extract_client_ip(request, settings=settings),
         )
     except AuthRateLimitError as exc:
         raise HTTPException(

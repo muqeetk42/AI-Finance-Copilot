@@ -423,3 +423,71 @@ class Message(Base):
     )
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+class RateLimitCounter(Base):
+    """Atomic PostgreSQL-backed fixed-window counter for shared LLM quotas and auth rate limits (Phase 7).
+
+    Replaces single-process memory ceilings when PostgreSQL is configured so quotas and login/
+    registration limits persist across server restarts and coordinate atomically across workers.
+    Auth keys are hashed with SHA-256 before storage so raw emails and client IPs are not stored.
+    """
+
+    __tablename__ = "rate_limit_counters"
+    __table_args__ = (
+        CheckConstraint("hit_count >= 0", name="hit_count_non_negative"),
+        Index("ix_rate_limit_counters_expires_at", "window_expires_at"),
+        Index("ix_rate_limit_counters_scope", "scope"),
+    )
+
+    bucket_key: Mapped[str] = mapped_column(String(192), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    hit_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=func.now(),
+    )
+
+
+class LLMConcurrencyLease(Base):
+    """Short-lived PostgreSQL lease bounding simultaneous upstream AI inference dispatches (Phase 7).
+
+    Acquired in a short committed transaction immediately before dispatching an LLM call and
+    deleted in `finally`. The short `expires_at` TTL guarantees crashed workers never leak slots.
+    """
+
+    __tablename__ = "llm_concurrency_leases"
+    __table_args__ = (
+        Index("ix_llm_concurrency_leases_user_id", "user_id"),
+        Index("ix_llm_concurrency_leases_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=func.now(),
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )

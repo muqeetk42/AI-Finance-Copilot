@@ -8,7 +8,7 @@ import logging
 from typing import Protocol
 import uuid
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.db.models import User, UserSession, utc_now
@@ -107,6 +107,15 @@ class AuthRepository(Protocol):
         revoked_at: datetime,
     ) -> int:
         """Revoke all unrevoked sessions belonging to `user_id`."""
+        ...
+
+    async def delete_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        revoked_at: datetime,
+    ) -> bool:
+        """Atomically revoke sessions and delete `user_id` (cascading all owned records)."""
         ...
 
 
@@ -324,6 +333,34 @@ class PostgresAuthRepository:
         except (SQLAlchemyError, OSError, TimeoutError) as exc:
             logger.warning(
                 "PostgreSQL unavailable in revoke_all_user_sessions (type=%s).",
+                type(exc).__name__,
+            )
+            raise DatabaseUnavailableError(
+                "Authentication database is temporarily unavailable."
+            ) from exc
+
+    async def delete_user(
+        self,
+        user_id: uuid.UUID,
+        *,
+        revoked_at: datetime,
+    ) -> bool:
+        """Transactionally revoke all sessions and delete the user row (cascading all owned tables)."""
+        try:
+            async with self._db.session_scope() as session:
+                await session.execute(
+                    update(UserSession)
+                    .where(
+                        UserSession.user_id == user_id,
+                        UserSession.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=revoked_at)
+                )
+                result = await session.execute(delete(User).where(User.id == user_id))
+                return bool(result.rowcount and result.rowcount > 0)
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            logger.warning(
+                "PostgreSQL unavailable in delete_user (type=%s).",
                 type(exc).__name__,
             )
             raise DatabaseUnavailableError(
