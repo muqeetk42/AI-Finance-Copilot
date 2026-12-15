@@ -22,7 +22,12 @@ import React, { FormEvent, useEffect, useRef, useState } from "react";
 import CalculationCard from "@/components/CalculationCard";
 import KnowledgeSources from "@/components/KnowledgeSources";
 import SafeFormattedText from "@/components/SafeFormattedText";
-import { fetchBackendHealth, sendChatMessage } from "@/lib/api";
+import {
+  AuthenticationRequiredError,
+  fetchBackendHealth,
+  sendChatMessage,
+} from "@/lib/api";
+import { shouldResetAccountChatState } from "@/lib/auth";
 import {
   buildContextHistoryPayload,
   DEFAULT_MAX_CONTEXT_CHARS,
@@ -31,8 +36,15 @@ import {
   shouldCommitAsyncResponse,
 } from "@/lib/conversation";
 import { formatCalculatorDisplayName } from "@/lib/formatting";
+import type { AuthUser } from "@/types/auth";
 import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
 import styles from "./ChatInterface.module.css";
+
+interface ChatInterfaceProps {
+  currentUser: AuthUser;
+  onLogout: () => Promise<void>;
+  onSessionExpired: () => void;
+}
 
 /** Default experimental educational disclaimer shown persistently in the footer. */
 const DEFAULT_FINANCIAL_DISCLAIMER =
@@ -50,7 +62,11 @@ const MAX_CONTEXT_CHARS = parsePositiveIntConfig(
   500
 );
 
-export default function ChatInterface(): React.JSX.Element {
+export default function ChatInterface({
+  currentUser,
+  onLogout,
+  onSessionExpired,
+}: ChatInterfaceProps): React.JSX.Element {
   // Local-only React state holding the ordered list of user and assistant turns.
   const [conversationMessages, setConversationMessages] = useState<
     ConversationMessage[]
@@ -61,6 +77,9 @@ export default function ChatInterface(): React.JSX.Element {
 
   // Tracks whether a `POST /chat` request is currently in flight.
   const [isSendingMessage, setIsSendingMessage] = useState<boolean>(false);
+
+  // Tracks logout submission so double-clicks never trigger concurrent revocations.
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
 
   // Holds any human-readable network, validation, or AI provider error message.
   const [requestErrorMessage, setRequestErrorMessage] = useState<string | null>(
@@ -77,8 +96,11 @@ export default function ChatInterface(): React.JSX.Element {
     useState<HealthResponsePayload | null>(null);
 
   // Monotonically increasing session counter preventing stale in-flight replies
-  // from leaking into a freshly reset conversation after clicking "New Chat".
+  // from leaking into a freshly reset conversation after clicking "New Chat" or switching accounts.
   const conversationSessionIdRef = useRef<number>(0);
+
+  // Track active server-authenticated user ID to guarantee state wipe + abort on account changes.
+  const previousUserIdRef = useRef<string | null>(currentUser.id);
 
   // Monotonically increasing per-message sequence preventing same-millisecond key collisions (FC-017).
   const messageSequenceRef = useRef<number>(0);
@@ -91,6 +113,20 @@ export default function ChatInterface(): React.JSX.Element {
 
   // Reference used to keep the newest message scrolled into view smoothly.
   const feedBottomAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (shouldResetAccountChatState(previousUserIdRef.current, currentUser.id)) {
+      conversationSessionIdRef.current += 1;
+      isSubmittingRef.current = false;
+      activeAbortControllerRef.current?.abort();
+      activeAbortControllerRef.current = null;
+      setConversationMessages([]);
+      setDraftMessage("");
+      setRequestErrorMessage(null);
+      setIsSendingMessage(false);
+    }
+    previousUserIdRef.current = currentUser.id;
+  }, [currentUser.id]);
 
   useEffect(() => {
     let isMounted = true;
@@ -168,6 +204,20 @@ export default function ChatInterface(): React.JSX.Element {
     setDraftMessage("");
     setRequestErrorMessage(null);
     setIsSendingMessage(false);
+  }
+
+  /** Abort in-flight work, wipe client chat state, and revoke the server session. */
+  async function handleSignOutClick(): Promise<void> {
+    if (isLoggingOut) {
+      return;
+    }
+    setIsLoggingOut(true);
+    handleNewChat();
+    try {
+      await onLogout();
+    } finally {
+      setIsLoggingOut(false);
+    }
   }
 
   /**
@@ -316,6 +366,12 @@ export default function ChatInterface(): React.JSX.Element {
         return;
       }
 
+      if (caughtError instanceof AuthenticationRequiredError) {
+        handleNewChat();
+        onSessionExpired();
+        return;
+      }
+
       // Remove the failed user message so failed turns never contaminate future history,
       // and restore the draft text into the input bar so the user can retry cleanly.
       setConversationMessages((previousMessages) =>
@@ -367,6 +423,12 @@ export default function ChatInterface(): React.JSX.Element {
           </div>
           <div className={styles.headerActions}>
             <span
+              className={styles.userIdentityBadge}
+              title={`Signed in as ${currentUser.display_name} (${currentUser.email})`}
+            >
+              Signed in: {currentUser.display_name}
+            </span>
+            <span
               className={`${styles.phaseBadge} ${
                 headerBadge.variant === "live"
                   ? styles.aiStatusBadge
@@ -381,9 +443,17 @@ export default function ChatInterface(): React.JSX.Element {
               type="button"
               className={styles.newChatButton}
               onClick={handleNewChat}
-              disabled={!canResetChat}
+              disabled={!canResetChat || isLoggingOut}
             >
               New Chat
+            </button>
+            <button
+              type="button"
+              className={styles.logoutButton}
+              onClick={() => void handleSignOutClick()}
+              disabled={isLoggingOut}
+            >
+              {isLoggingOut ? "Signing out…" : "Log out"}
             </button>
           </div>
         </header>

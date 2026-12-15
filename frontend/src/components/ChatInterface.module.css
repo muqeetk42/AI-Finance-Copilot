@@ -58,11 +58,30 @@
 
 .headerActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+  max-width: 100%;
 }
 
-.newChatButton {
+.userIdentityBadge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+}
+
+.newChatButton,
+.logoutButton {
   padding: 0.3rem 0.7rem;
   font-size: 0.78rem;
   font-weight: 600;
@@ -74,12 +93,14 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.newChatButton:hover:not(:disabled) {
+.newChatButton:hover:not(:disabled),
+.logoutButton:hover:not(:disabled) {
   background-color: #e2e8f0;
   border-color: #cbd5e1;
 }
 
-.newChatButton:disabled {
+.newChatButton:disabled,
+.logoutButton:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -499,6 +520,7 @@
 
 .dismissButton:focus-visible,
 .newChatButton:focus-visible,
+.logoutButton:focus-visible,
 .sendButton:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;

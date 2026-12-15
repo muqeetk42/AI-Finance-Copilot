@@ -1,11 +1,11 @@
 /**
- * Main entry page rendering the minimal Finance Copilot chat interface.
+ * Main entry page rendering the session-authenticated Finance Copilot shell.
  */
 
 import React from "react";
 
-import ChatInterface from "@/components/ChatInterface";
+import AuthenticatedChatShell from "@/components/AuthenticatedChatShell";
 
 export default function HomePage(): React.JSX.Element {
-  return <ChatInterface />;
+  return <AuthenticatedChatShell />;
 }

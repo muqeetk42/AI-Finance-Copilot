@@ -6,7 +6,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fetchBackendHealth, sendChatMessage } from "./api.ts";
+import {
+  AuthenticationRequiredError,
+  fetchBackendHealth,
+  sendChatMessage,
+} from "./api.ts";
+import { getInMemoryCsrfToken, setInMemoryCsrfToken } from "./auth.ts";
 import {
   formatCalculatorDisplayName,
   formatMonetaryAmount,
@@ -119,4 +124,46 @@ test("calculation presentation helpers preserve exact INR/USD/JPY/KWD values and
     formatCalculatorDisplayName("calculate_loan_emi"),
     "Loan EMI Calculator"
   );
+});
+
+test("sendChatMessage includes credentials and X-CSRF-Token and throws AuthenticationRequiredError on 401", async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedCredentials: RequestCredentials | undefined;
+  let capturedCsrfHeader: string | undefined;
+
+  setInMemoryCsrfToken("csrf-unit-test-token");
+
+  globalThis.fetch = (async (
+    _input: string | URL | Request,
+    init?: RequestInit
+  ) => {
+    capturedCredentials = init?.credentials;
+    const headersRecord = (init?.headers ?? {}) as Record<string, string>;
+    capturedCsrfHeader = headersRecord["X-CSRF-Token"];
+    return new Response(
+      JSON.stringify({
+        error: "Authentication Required",
+        detail: "Your session has expired. Please sign in again.",
+      }),
+      {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }
+    );
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => sendChatMessage("What is compound interest?"),
+      (err: unknown) =>
+        err instanceof AuthenticationRequiredError &&
+        /expired/i.test(err.message)
+    );
+    assert.equal(capturedCredentials, "include");
+    assert.equal(capturedCsrfHeader, "csrf-unit-test-token");
+    assert.equal(getInMemoryCsrfToken(), null);
+  } finally {
+    setInMemoryCsrfToken(null);
+    globalThis.fetch = originalFetch;
+  }
 });

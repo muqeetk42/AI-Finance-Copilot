@@ -244,6 +244,7 @@ export interface HealthResponsePayload {
   intelligent_routing_enabled?: boolean;
   knowledge_retrieval_enabled?: boolean;
   knowledge_retrieval_policy?: KnowledgeRetrievalPolicy;
+  database_configured?: boolean;
 }
 
 /** Standardized JSON error body returned by FastAPI exception handlers. */

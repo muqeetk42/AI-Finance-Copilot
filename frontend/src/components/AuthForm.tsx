@@ -1,0 +1,304 @@
+"use client";
+
+/**
+ * Shared accessible Registration and Sign-In form for Finance Copilot (Phase 6.1).
+ *
+ * Security & UX notes:
+ * - Uses HttpOnly cookie sessions established by FastAPI (`credentials: "include"`).
+ * - Never writes passwords, session tokens, or account PII to `localStorage`.
+ * - Supports strong multi-word passphrases (10-128 chars) without arbitrary symbol rules.
+ */
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import React, { FormEvent, useEffect, useState } from "react";
+
+import {
+  fetchCurrentSession,
+  loginAccount,
+  registerAccount,
+} from "@/lib/api";
+import {
+  validateLoginFields,
+  validateRegistrationFields,
+} from "@/lib/auth";
+import styles from "./AuthForm.module.css";
+
+interface AuthFormProps {
+  mode: "login" | "register";
+}
+
+export default function AuthForm({ mode }: AuthFormProps): React.JSX.Element {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const isRegister = mode === "register";
+
+  const [displayName, setDisplayName] = useState<string>("");
+  const [email, setEmail] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [confirmPassword, setConfirmPassword] = useState<string>("");
+  const [showPassword, setShowPassword] = useState<boolean>(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const expiredReason = !isRegister
+    ? searchParams.get("reason") === "session_expired"
+    : false;
+
+  // Redirect cleanly to the chat view if a valid session cookie is already active.
+  useEffect(() => {
+    let isMounted = true;
+    fetchCurrentSession()
+      .then((activeUser) => {
+        if (isMounted && activeUser !== null) {
+          router.replace("/");
+        }
+      })
+      .catch(() => {
+        // Leave login/register usable if background session probe fails cleanly.
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [router]);
+
+  async function handleSubmit(formEvent: FormEvent<HTMLFormElement>): Promise<void> {
+    formEvent.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
+
+    const validationError = isRegister
+      ? validateRegistrationFields({
+          displayName,
+          email,
+          password,
+          confirmPassword,
+        })
+      : validateLoginFields({ email, password });
+
+    if (validationError) {
+      setErrorMessage(validationError);
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsSubmitting(true);
+
+    try {
+      if (isRegister) {
+        await registerAccount({
+          display_name: displayName.trim(),
+          email: email.trim(),
+          password,
+        });
+      } else {
+        await loginAccount({
+          email: email.trim(),
+          password,
+        });
+      }
+      // Wipe sensitive password values from React state prior to navigating.
+      setPassword("");
+      setConfirmPassword("");
+      router.replace("/");
+    } catch (caughtError: unknown) {
+      const readableMessage =
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Authentication failed. Please check your details and try again.";
+      setErrorMessage(readableMessage);
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <main className={styles.pageContainer}>
+      <section
+        className={styles.authCard}
+        aria-labelledby="auth-page-heading"
+      >
+        <header className={styles.cardHeader}>
+          <span className={styles.brandBadge}>Finance Copilot · V1.0 Accounts</span>
+          <h1 id="auth-page-heading" className={styles.title}>
+            {isRegister ? "Create your account" : "Sign in to Finance Copilot"}
+          </h1>
+          <p className={styles.subtitle}>
+            {isRegister
+              ? "Register an individual account to access deterministic financial calculators and grounded education."
+              : "Sign in to access your financial education assistant and calculators."}
+          </p>
+        </header>
+
+        {expiredReason && !errorMessage && (
+          <div className={styles.infoBanner} role="status">
+            Your session expired or was signed out. Please sign in again to continue.
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className={styles.errorBanner} role="alert">
+            {errorMessage}
+          </div>
+        )}
+
+        <form className={styles.form} onSubmit={handleSubmit} noValidate>
+          {isRegister && (
+            <div className={styles.fieldGroup}>
+              <label htmlFor="auth-display-name" className={styles.label}>
+                Full Name
+              </label>
+              <input
+                id="auth-display-name"
+                name="display_name"
+                type="text"
+                autoComplete="name"
+                required
+                maxLength={80}
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                disabled={isSubmitting}
+                className={styles.input}
+                placeholder="e.g., Alex Morgan"
+              />
+            </div>
+          )}
+
+          <div className={styles.fieldGroup}>
+            <label htmlFor="auth-email" className={styles.label}>
+              Email Address
+            </label>
+            <input
+              id="auth-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={320}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              disabled={isSubmitting}
+              className={styles.input}
+              placeholder="you@example.com"
+            />
+          </div>
+
+          <div className={styles.fieldGroup}>
+            <label htmlFor="auth-password" className={styles.label}>
+              Password
+            </label>
+            <div className={styles.passwordRow}>
+              <input
+                id="auth-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete={isRegister ? "new-password" : "current-password"}
+                required
+                maxLength={128}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                disabled={isSubmitting}
+                className={styles.input}
+                placeholder={
+                  isRegister
+                    ? "At least 10 characters or a passphrase"
+                    : "Enter your password"
+                }
+              />
+              <button
+                type="button"
+                className={styles.toggleVisibilityButton}
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-pressed={showPassword}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                disabled={isSubmitting}
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+            {isRegister && (
+              <p className={styles.helperText}>
+                Minimum 10 characters. Multi-word passphrases with spaces are supported.
+              </p>
+            )}
+          </div>
+
+          {isRegister && (
+            <div className={styles.fieldGroup}>
+              <label htmlFor="auth-confirm-password" className={styles.label}>
+                Confirm Password
+              </label>
+              <div className={styles.passwordRow}>
+                <input
+                  id="auth-confirm-password"
+                  name="confirm_password"
+                  type={showConfirmPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  required
+                  maxLength={128}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  disabled={isSubmitting}
+                  className={styles.input}
+                  placeholder="Re-enter your password"
+                />
+                <button
+                  type="button"
+                  className={styles.toggleVisibilityButton}
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-pressed={showConfirmPassword}
+                  aria-label={
+                    showConfirmPassword
+                      ? "Hide confirm password"
+                      : "Show confirm password"
+                  }
+                  disabled={isSubmitting}
+                >
+                  {showConfirmPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            className={styles.submitButton}
+            disabled={isSubmitting}
+          >
+            {isSubmitting
+              ? isRegister
+                ? "Creating account…"
+                : "Signing in…"
+              : isRegister
+                ? "Create Account"
+                : "Sign In"}
+          </button>
+        </form>
+
+        <footer className={styles.cardFooter}>
+          {isRegister ? (
+            <p className={styles.switchText}>
+              Already have an account?{" "}
+              <Link href="/login" className={styles.switchLink}>
+                Sign in
+              </Link>
+            </p>
+          ) : (
+            <p className={styles.switchText}>
+              New to Finance Copilot?{" "}
+              <Link href="/register" className={styles.switchLink}>
+                Create an account
+              </Link>
+            </p>
+          )}
+          <p className={styles.securityNote}>
+            Experimental financial education assistant · session cookies are
+            HttpOnly and server-validated.
+          </p>
+        </footer>
+      </section>
+    </main>
+  );
+}
