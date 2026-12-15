@@ -1,19 +1,24 @@
-# Database, Authentication, Profiles, Conversations & Dashboard Guide (Phases 6.1–6.3)
+# Database, Authentication, Profiles, Conversations, Dashboard & Quota Guide (Phases 6.1–7)
 
-This document describes Finance Copilot's PostgreSQL persistence architecture across Phases 6.1–6.3: individual user accounts, session & CSRF security, financial profiles and goals, persistent server-owned conversations, single-flight concurrency deduplication, deterministic dashboard aggregation (`GET /dashboard`), Windows local setup instructions, and debugging workflows.
+This document describes Finance Copilot's PostgreSQL persistence architecture across Phases 6.1–7: individual user accounts, session & CSRF security, financial profiles and goals, persistent server-owned conversations, single-flight concurrency deduplication, deterministic dashboard aggregation (`GET /dashboard`), PostgreSQL-backed shared API quotas & auth rate limits (`0003_shared_quota_and_limits`), self-service account export/deletion, Windows local setup instructions, and debugging workflows.
 
 ---
 
 ## 1. Architecture Overview & Scope (V1.0 Free-to-Use Foundation)
 
-- **Relational Database:** PostgreSQL (`PostgreSQL 19` verified locally) using SQLAlchemy 2.x async (`sqlalchemy[asyncio]` + `asyncpg`) and Alembic async migrations (`backend/alembic/`).
-- **Schema Scope (6 Application Tables Across `0001` & `0002`):**
+- **Relational Database:** PostgreSQL (`PostgreSQL 19` verified locally) using SQLAlchemy 2.x async (`sqlalchemy[asyncio]` + `asyncpg`, with automatic `sslmode=require` TLS translation for hosted Neon/Supabase/Render URLs) and Alembic async migrations (`backend/alembic/`).
+- **Schema Scope (8 Application Tables Across `0001`, `0002` & `0003`):**
   1. `users` (`0001`): `id` (`UUID` PK), `email` (`VARCHAR(320)`, normalized lowercase, `UNIQUE`, indexed), `password_hash` (`VARCHAR(512)` Argon2id PHC string), `display_name` (`VARCHAR(100)`), `is_active` (`BOOLEAN`), `created_at` / `updated_at` (`TIMESTAMPTZ`).
   2. `user_sessions` (`0001`): `id` (`UUID` PK), `user_id` (`UUID` FK -> `users.id ON DELETE CASCADE`, indexed), `token_hash` (`VARCHAR(64)` SHA-256 digest, `UNIQUE`, indexed), `created_at` / `expires_at` (`TIMESTAMPTZ`), `revoked_at` (`TIMESTAMPTZ`, nullable).
-  3. `financial_profiles` (`0002`): One-to-one with `users` (`user_id` unique FK -> `users.id ON DELETE CASCADE`), optional `preferred_currency` (`VARCHAR(8)`), `explicit_jurisdiction` (`VARCHAR(64)`), exact `NUMERIC(18, 3)` optional monetary fields (`monthly_income`, `monthly_essential_expenses`, `monthly_other_expenses`, `monthly_debt_payments`, `existing_liquid_savings`), `risk_preference` (`VARCHAR(32)`), `personalization_enabled` (`BOOLEAN`, explicit opt-in default `FALSE`), `onboarding_completed_at`, and `created_at` / `updated_at`. Unset monetary columns remain SQL `NULL` (unknown), never defaulting to `0`.
-  4. `financial_goals` (`0002`): Multi-goal child table (`user_id` FK -> `users.id ON DELETE CASCADE`), `goal_name`, `goal_category`, `target_amount` & `current_saved_amount` (`NUMERIC(18, 3)`), `currency`, optional `target_date` (`DATE`), `goal_status`, and timestamps.
+  3. `financial_profiles` (`0002`): One-to-one with `users` (`user_id` unique FK -> `users.id ON DELETE CASCADE`), optional `preferred_currency` (`VARCHAR(3)`), `country_or_jurisdiction` (`VARCHAR(64)`), exact `NUMERIC(18, 3)` optional monetary fields (`monthly_income`, `monthly_essential_expenses`, `monthly_other_expenses`, `monthly_debt_payments`, `existing_liquid_savings`), `risk_preference` (`VARCHAR(32)`), `personalization_enabled` (`BOOLEAN`, explicit opt-in default `FALSE`), `onboarding_status`, and `created_at` / `updated_at`. Unset monetary columns remain SQL `NULL` (unknown), never defaulting to `0`.
+  4. `financial_goals` (`0002`): Multi-goal child table (`user_id` FK -> `users.id ON DELETE CASCADE`), `name`, `category`, `target_amount` & `current_saved_amount` (`NUMERIC(18, 3)`), `currency`, optional `target_date` (`DATE`), `status`, and timestamps.
   5. `conversations` (`0002`): Server-owned chat threads (`user_id` FK -> `users.id ON DELETE CASCADE`), `title`, and timestamps.
-  6. `messages` (`0002`): Ordered transcript messages (`conversation_id` FK -> `conversations.id ON DELETE CASCADE`), `role`, `content`, `metadata_json` (`JSONB` storing calculation cards, cited sources, notices, and personalization metadata), `status` (`completed`/`failed`/`truncated`/`cancelled`), `sequence_number` (unique per conversation), partial unique idempotency index on `(conversation_id, role, client_request_id) WHERE client_request_id IS NOT NULL`, and `created_at`.
+  6. `messages` (`0002`): Ordered transcript messages (`conversation_id` FK -> `conversations.id ON DELETE CASCADE`), `role`, `content`, `metadata_json` (`JSONB` storing calculation cards, cited sources, notices, and personalization metadata), `status`, `sequence_number` (unique per conversation), partial unique idempotency index on `(conversation_id, role, client_request_id) WHERE client_request_id IS NOT NULL`, and `created_at`.
+  7. `rate_limit_counters` (`0003`): Atomic fixed-window PostgreSQL counters (`bucket_key` PK, `scope`, `window_start`, `window_expires_at`, `hit_count`, `updated_at`) backing per-user & shared application hourly/daily LLM quotas and SHA-256-hashed auth rate limits across restarts and workers (`FC-016`).
+  8. `llm_concurrency_leases` (`0003`): Short-TTL leases (`id`, `user_id`, `created_at`, `expires_at`) acquired before each upstream LLM dispatch and released in `finally` to bound simultaneous inference without holding open DB transactions.
+- **Account Privacy Controls (Phase 7):**
+  - `GET /account/export`: Exports the authenticated user's account metadata, financial profile, goals, and conversations with messages as JSON (`Cache-Control: no-store`), strictly omitting `password_hash`, `user_sessions`, and `token_hash`.
+  - `POST /account/delete`: Requires active session, Origin + `X-CSRF-Token`, explicit `"DELETE MY ACCOUNT"` confirmation, and Argon2id password reauthentication; revokes sessions and deletes the `users` row atomically (`ON DELETE CASCADE` removes all owned records; safe during concurrent in-flight chat turns).
 - **Personalization & Privacy Guarantees:**
   - `build_personalization_plan()` selects only topic-relevant fields when `personalization_enabled=true` (separate `monthly_debt_payments` prevents double-counting expenses; explicit current-prompt inputs override saved values without mutating stored profile rows; incompatible currencies trigger a deterministic clarification with `0` LLM calls).
   - Conversations use 3-phase persistence (`prepare_turn` -> external inference with no DB transaction open -> `persist_completed_exchange` with `FOR UPDATE` + `begin_nested()` savepoint) and filter incomplete turns via `extract_authoritative_completed_history()`.
@@ -214,9 +219,8 @@ ORDER BY c.updated_at DESC;
   - `HTTP 401` right after login in local browser: Verify frontend (`localhost:3000`) and `NEXT_PUBLIC_API_BASE_URL` (`http://localhost:8000`) use matching hostnames (`localhost` with `localhost`, not `localhost` + `127.0.0.1`).
   - `HTTP 403 Security Policy Rejected`: Confirm browser origin is in `CORS_ORIGINS` and requests include `credentials: "include"` plus `X-CSRF-Token`.
   - `HTTP 429 Too many authentication attempts`: Wait `Retry-After` seconds before retrying sign-in/sign-up.
-- **Documented V1.0 Limitations Before Public Deployment (Phase 7):**
-  - No email verification, password-reset email delivery, MFA, or social login yet.
-  - Self-service account deletion and full personal-data export/purge controls (`users` + cascaded Phase 6.2 records) remain required before public launch.
-  - `InMemoryAuthRateLimiter` and `llm_max_session_live_requests` are bounded **per-process** only; multi-worker / public deployment requires shared PostgreSQL or edge rate limiting and shared account-wide Groq quota enforcement.
-  - All `20` financial knowledge documents remain `pending_human_review` (`FC-012`) pending manual domain review.
+- **Documented V1.0 Limitations Before Unrestricted Public Launch:**
+  - No email verification, password-reset email delivery, MFA, or social login yet (set `ALLOW_PUBLIC_REGISTRATION=false` for controlled portfolio demonstrations).
+  - Application-local PostgreSQL quota counters (`FC-016` resolved for Finance Copilot) cannot observe external API calls if another application shares the same Groq API key.
+  - All `20` financial knowledge documents remain `pending_human_review` (`FC-012`) pending manual domain review (see `docs/knowledge_human_review_checklist.md`).
   - Local PostgreSQL binaries (`C:\Program Files\PostgreSQL\19\bin`) may need to be added manually to Windows `PATH` when invoking `psql` directly without its full executable path.
