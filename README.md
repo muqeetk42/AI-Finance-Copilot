@@ -14,19 +14,18 @@ An experimental AI-powered financial education assistant built with a modular, r
 
 ---
 
-## Current Status: Phase 5.3 — Final AI Reliability and Security Verification
+## Current Status: Phase 6.1 — Database, Registration, Login and Authentication
 
-- **Phase 5.3 Security Hardening, Remaining Fixes & Final AI Verification (`FC-001`, `FC-004`, `FC-007`, `FC-010`, `FC-011`, `FC-012`, `FC-016`–`FC-024`, `FC-026`):**
-  - **Dependency & Audit Security:** Upgraded `next` (`15.5.29` -> `16.5.1`) and `postcss` (`8.4.31` -> `8.5.23`) with `npm audit` and `npm audit --omit=dev` both reporting **`0` vulnerabilities**; pinned all `22` runtime/transitive Python packages in [backend/requirements.txt](./backend/requirements.txt), separated dev/audit tools into [backend/requirements-dev.txt](./backend/requirements-dev.txt), and verified `pip-audit` (`No known vulnerabilities found`).
-  - **Configuration & Operational Reliability:** Added strict `ALLOWED_PREVIEW_ENVIRONMENTS` allowlisting (`development`, `dev`, `local`, `test`, `testing`; staging/unknown fail closed to `strict`), bounded numeric/finite config guards, validated CORS origins with `expose_headers=["Retry-After"]` for browser 429 guidance, `effective_knowledge_retrieval_enabled` health reporting, legacy Path-A `check_direct_response_safety()`, dynamic `date.today()` catalog applicability, default-off `tracemalloc` with `try...finally` cleanup, `source_references` in catalog fingerprints, strict Go duration parsing + disabled-tool rejection, and race-safe locked async worker-thread cold knowledge initialization.
-  - **Frontend, BM25, Knowledge Governance & Evaluation:** Added human-readable calculator labels, `[S#]` chips inside `**bold**` text, bounded fetch timeouts, duplicate-submit locking, monotonic message IDs, `:focus-visible` keyboard rings, `tsconfig.test.json`, Indian numeric grouping + U.S. jurisdiction BM25 tokenization, `FC-012` `metadata_review_flags` on 4 audited SEC docs (all `20` docs remain `pending_human_review`), and dynamic post-budget source-ID mapping for `E2E-H28`.
-  - **Verified Baselines:** Passes **269 offline backend tests**, **23 offline frontend tests**, `tsc --noEmit` + `tsc -p tsconfig.test.json --noEmit`, `next build` (`16.5.1` Turbopack), exact [shared/contracts/openapi.json](./shared/contracts/openapi.json) parity (`0.5.3`, `53,817` bytes), `20/20` valid unreviewed knowledge docs, `30/30` routing benchmark, `21/21` retrieval benchmark (`Hit@3=100%`), `50`-case offline integrated evaluation (`e2e_eval_offline_20261214_084538Z.{json,md}`, `0` `FAIL`s), desktop (`1280x860`) & mobile (`375x812`) mock browser smoke tests, and a controlled **`15/16`** live Groq regression pilot (`e2e_eval_live_pilot_20261214_093049Z.{json,md}`, `5/5` calculator accuracy/currency consistency, `E2E-H21` runtime uncited-claim catch -> `evidence_only_fallback`, `0` 429s/retries/truncations).
-- **Phase 5.0–5.2 Foundations Preserved:** Persistent async evaluation harness & supplied-evidence capture (`5.0`), `64`-digit `Decimal` precision + `11`-currency `CurrencyContext` + pre-execution input validation (`5.1`), and runtime calculator-explanation & RAG grounding verifiers + router hardening + paired history sanitization (`5.2`).
+- **Phase 6.1 Account & Persistence Foundation (`users` + `user_sessions`):**
+  - **PostgreSQL + SQLAlchemy 2.x Async + Alembic ([backend/app/db/](./backend/app/db/), [backend/alembic/](./backend/alembic/)):** Added `users` and `user_sessions` tables (UUID primary keys, normalized unique `email`, timezone-aware timestamps, foreign-key cascade, SHA-256 `token_hash` only), strict PostgreSQL URL validation (`asyncpg`, rejecting SQLite fallbacks and failing closed with `HTTP 503` when PostgreSQL is unconfigured or unreachable), and initial Alembic migration (`0001_initial_users_and_sessions`).
+  - **Argon2id Passwords, HttpOnly Cookie Sessions & CSRF ([backend/app/auth/](./backend/app/auth/), [backend/app/api/auth_routes.py](./backend/app/api/auth_routes.py)):** Added `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, and `GET /auth/me` with `argon2-cffi` password hashing (`asyncio.to_thread`), multi-word passphrase support (`10..128` chars), opaque `secrets.token_urlsafe(32)` cookies (`HttpOnly`, `SameSite=Lax`, `Secure` forced outside local dev/test), explicit `Origin`/`Referer`/`Sec-Fetch-Site` + double-submit `X-CSRF-Token` validation, credentialed CORS without wildcards, and bounded per-process login rate limiting (`HTTP 429` + `Retry-After`).
+  - **Protected `/chat` & Session-Aware Frontend ([frontend/src/components/](./frontend/src/components/)):** Protected `POST /chat` via server-validated sessions (blocking unauthenticated Groq quota use and isolating PII from Groq), built `/login` and `/register` pages with show/hide password toggles and validation, and gated `/` with `AuthenticatedChatShell` + `ChatInterface` logout, expired-session redirects, and account-switch state isolation (zero `localStorage` usage).
+  - **Verified Live-PostgreSQL & Offline Baseline (Zero Live Groq Calls):** **291 passed, 0 skipped** backend `pytest` tests (including `2` live PostgreSQL 19.0 integration tests on isolated `finance_copilot_test` covering reproducible Alembic migrations, constraints, rollbacks, `ON DELETE CASCADE`, expiration, revocation, and two-account isolation), verified `alembic upgrade head` schema on `finance_copilot`, cross-restart Uvicorn session/account persistence, real-PostgreSQL + mock-AI desktop (`1280x860`) & mobile (`375x812`) browser smoke tests, **28 passed** frontend tests, clean `typecheck` & `next build` (`/` + `/login` + `/register`), exact [shared/contracts/openapi.json](./shared/contracts/openapi.json) parity (`0.6.1`), `pip-audit` & `npm audit` = `0` vulnerabilities, `20/20` valid `pending_human_review` KB docs, `30/30` routing benchmark, `21/21` retrieval benchmark (`Hit@3=100%`), and `50`-case offline evaluation (`e2e_eval_offline_20261214_113058Z.{json,md}`, `0` `FAIL`s).
+- **Phase 5.0–5.3 Foundations Preserved:** All deterministic financial calculators (`11` currencies), query routing, local BM25 RAG, grounding verification, and unreviewed `pending_human_review` knowledge governance (`20/20` docs) remain intact.
 - **Active Free-to-Use V1.0 Roadmap (Subscriptions, Billing & Monetization Removed / Deferred Indefinitely):**
-  - **Phase 5.3 (Completed):** Final AI reliability and security verification (ready for local **Phase 6.1** development; manual KB review `FC-012` and distributed quota/rate limiting `FC-016` remain tracked before public deployment).
-  - **Phase 6.1 (Next — Planned):** Database and authentication.
-  - **Phase 6.2 (Planned):** Persistent profiles, conversation history and personalization.
-  - **Phase 6.3 (Planned):** Dashboard, UI polish and application testing.
+  - **Phase 6.1 (Completed & Verified Against PostgreSQL 19.0):** Database, registration, login and authentication.
+  - **Phase 6.2 (Next — Planned):** Financial onboarding, saved profiles, persistent conversations and personalization.
+  - **Phase 6.3 (Planned):** Basic dashboard, UI polish and final integration testing.
   - **Phase 7 (Planned):** Deployment and final product verification.
 
 ---
@@ -35,6 +34,7 @@ An experimental AI-powered financial education assistant built with a modular, r
 
 - **Python** 3.11+ (verified on Python 3.14.0)
 - **Node.js** 20+ and **npm** 10+ (verified on Node.js v22.17.0 / npm 10.9.2)
+- **PostgreSQL** 16+ (optional for offline unit tests; **required** for running the full authenticated backend locally via `DATABASE_URL` and running real PostgreSQL integration tests via `TEST_DATABASE_URL` — see [docs/database_and_auth.md](./docs/database_and_auth.md))
 
 ---
 
@@ -61,6 +61,8 @@ pip install -r requirements.txt
 # 4. Configure environment variables (copy template if backend/.env does not exist)
 Copy-Item .env.example .env
 # Edit backend/.env locally:
+#   - PostgreSQL database URL (required for /auth/* and /chat):
+#       DATABASE_URL=postgresql+asyncpg://finance_copilot_user:<pw>@localhost:5432/finance_copilot
 #   - For live Groq inference: set LLM_PROVIDER=groq, GROQ_API_KEY=<your_key>, GROQ_MODEL=openai/gpt-oss-120b
 #   - For offline mock mode:   set LLM_PROVIDER=mock
 #   - Optional Phase 4.5 opt-in (both disabled by default to preserve Phase 3.4B behaviour):
@@ -69,17 +71,20 @@ Copy-Item .env.example .env
 #       KNOWLEDGE_RETRIEVAL_POLICY=strict   # or "development_preview" in non-prod local dev only
 #   - Optional context caps:   LLM_MAX_HISTORY_TURNS=5, LLM_MAX_CONTEXT_CHARS=8000
 
-# 5. Run all offline backend tests (routing + RAG + tools + finance engine + API + LLM; zero live API calls)
+# 5. Apply PostgreSQL database migrations (once PostgreSQL is installed & running)
+.\.venv\Scripts\alembic.exe upgrade head
+
+# 6. Run all offline backend tests (auth + routing + RAG + tools + finance engine + API + LLM; zero live API calls)
 pytest -v
 
-# 6. Start the FastAPI server on http://127.0.0.1:8000
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+# 7. Start the FastAPI server on http://localhost:8000 (keep `localhost` matching frontend for cookies)
+uvicorn app.main:app --reload --host localhost --port 8000
 ```
 
 Once running, you can verify:
-- **Health check (shows `llm_connected`, `financial_tools_enabled`, `intelligent_routing_enabled`, `knowledge_retrieval_enabled`, `knowledge_retrieval_policy`):** `http://127.0.0.1:8000/health`
-- **Interactive Swagger UI:** `http://127.0.0.1:8000/docs`
-- **Live OpenAPI JSON:** `http://127.0.0.1:8000/openapi.json`
+- **Health check (public; shows `llm_connected`, `database_configured`, routing, and RAG status):** `http://localhost:8000/health`
+- **Interactive Swagger UI:** `http://localhost:8000/docs`
+- **Live OpenAPI JSON:** `http://localhost:8000/openapi.json`
 
 ---
 
@@ -105,12 +110,13 @@ npm run build
 npm run dev
 ```
 
-Open **http://localhost:3000** in your browser *(use `localhost:3000` or `127.0.0.1:3000`, not a LAN IP, to match default local CORS settings)*.
+Open **http://localhost:3000** in your browser *(use `localhost:3000` with `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000` so SameSite=Lax HttpOnly session cookies stay same-site)*.
 
 ---
 
 ## Standalone Tools, Benchmarks & Documentation
 
+- **Phase 6.1 Database, Windows PostgreSQL setup, Alembic migrations, Auth/CSRF architecture & debugging guide:** [docs/database_and_auth.md](./docs/database_and_auth.md)
 - **Authoritative knowledge base, retrieval, grounding, routing, Phase 4.5–5.0 evaluation & debugging guide:** [docs/knowledge_base.md](./docs/knowledge_base.md)
 - **Independent code review remediation tracker (`FC-001`–`FC-026`; Phase 5.0 resolved `FC-005` & `FC-006`):** [docs/remediation_tracker.md](./docs/remediation_tracker.md)
 - **Human-review packet for the 4 jurisdiction-neutral SEC documents (Phase 4.6):** [docs/human_review_packet_neutral.md](./docs/human_review_packet_neutral.md)
