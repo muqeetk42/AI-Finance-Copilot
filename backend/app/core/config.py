@@ -37,6 +37,9 @@ ALLOWED_PREVIEW_ENVIRONMENTS: frozenset[str] = frozenset(
 # Supported reasoning effort values accepted by GPT-OSS 120B on Groq.
 ALLOWED_REASONING_EFFORTS: frozenset[str] = frozenset({"low", "medium", "high"})
 
+# Supported SameSite cookie modes for Phase 6.1 session cookies ("lax" or "strict").
+SUPPORTED_COOKIE_SAMESITE_VALUES: frozenset[str] = frozenset({"lax", "strict"})
+
 # Default local Next.js browser origins used when local development CORS_ORIGINS is unset.
 DEFAULT_LOCAL_CORS_ORIGINS: tuple[str, ...] = (
     "http://localhost:3000",
@@ -223,8 +226,8 @@ class ApplicationSettings:
     def __init__(self) -> None:
         # Application metadata exposed in health checks and OpenAPI documentation.
         self.application_name: str = "Finance Copilot API"
-        self.application_version: str = "0.5.3"
-        self.current_phase: str = "Phase 5.3 - Security Hardening and Verification"
+        self.application_version: str = "0.6.1"
+        self.current_phase: str = "Phase 6.1 - Database and Authentication"
 
         # Server environment and local host defaults.
         self.environment_name: str = os.getenv("APP_ENV", "development").strip()
@@ -346,10 +349,88 @@ class ApplicationSettings:
             environment_name=self.environment_name,
         )
 
+        # Phase 6.1 PostgreSQL configuration (credentials read from env only, never logged).
+        self.database_url: str = os.getenv("DATABASE_URL", "").strip()
+        self.db_pool_size: int = _parse_int_env(
+            "DB_POOL_SIZE", default_value=5, minimum_value=1, maximum_value=50
+        )
+        self.db_max_overflow: int = _parse_int_env(
+            "DB_MAX_OVERFLOW", default_value=10, minimum_value=0, maximum_value=50
+        )
+        self.db_connect_timeout_seconds: float = _parse_float_env(
+            "DB_CONNECT_TIMEOUT_SECONDS",
+            default_value=5.0,
+            minimum_value=1.0,
+            maximum_value=60.0,
+        )
+
+        # Phase 6.1 session cookie, CSRF, and bounded login-abuse protection settings.
+        self.auth_session_ttl_hours: int = _parse_int_env(
+            "AUTH_SESSION_TTL_HOURS", default_value=24, minimum_value=1, maximum_value=720
+        )
+        raw_session_cookie_name = os.getenv("AUTH_COOKIE_NAME", "fc_session").strip()
+        self.auth_cookie_name: str = raw_session_cookie_name or "fc_session"
+        raw_csrf_cookie_name = os.getenv("AUTH_CSRF_COOKIE_NAME", "fc_csrf").strip()
+        self.auth_csrf_cookie_name: str = (
+            raw_csrf_cookie_name
+            if raw_csrf_cookie_name and raw_csrf_cookie_name != self.auth_cookie_name
+            else "fc_csrf"
+        )
+
+        raw_samesite = os.getenv("AUTH_COOKIE_SAMESITE", "lax").strip().lower() or "lax"
+        if raw_samesite not in SUPPORTED_COOKIE_SAMESITE_VALUES:
+            logger.warning(
+                "Unsupported AUTH_COOKIE_SAMESITE='%s'; enforcing 'lax'.",
+                raw_samesite,
+            )
+            raw_samesite = "lax"
+        self.auth_cookie_samesite: str = raw_samesite
+
+        # Insecure HTTP cookies are permitted ONLY in explicit local dev/test environments.
+        is_local_dev = self.environment_name.strip().lower() in ALLOWED_PREVIEW_ENVIRONMENTS
+        requested_insecure_cookies = _parse_boolean_env(
+            "AUTH_ALLOW_INSECURE_HTTP_COOKIES",
+            default_value=is_local_dev,
+        )
+        if requested_insecure_cookies and not is_local_dev:
+            logger.warning(
+                "Blocked AUTH_ALLOW_INSECURE_HTTP_COOKIES=true outside permitted local "
+                "dev/test environments (APP_ENV='%s'); enforcing Secure cookies.",
+                self.environment_name or "<unset>",
+            )
+            self.auth_allow_insecure_http_cookies: bool = False
+        else:
+            self.auth_allow_insecure_http_cookies = requested_insecure_cookies
+
+        self.auth_login_rate_limit_max_attempts: int = _parse_int_env(
+            "AUTH_LOGIN_RATE_LIMIT_MAX_ATTEMPTS",
+            default_value=10,
+            minimum_value=1,
+            maximum_value=200,
+        )
+        self.auth_login_rate_limit_window_seconds: int = _parse_int_env(
+            "AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS",
+            default_value=300,
+            minimum_value=10,
+            maximum_value=86400,
+        )
+
     @property
     def is_local_dev_or_test_environment(self) -> bool:
         """Return True only when APP_ENV is in the explicit local dev/test allowlist."""
         return self.environment_name.strip().lower() in ALLOWED_PREVIEW_ENVIRONMENTS
+
+    @property
+    def effective_auth_cookie_secure(self) -> bool:
+        """Always enforce Secure cookies outside explicit local dev/test environments."""
+        if not self.is_local_dev_or_test_environment:
+            return True
+        return not self.auth_allow_insecure_http_cookies
+
+    @property
+    def database_configured(self) -> bool:
+        """Return True when a non-empty DATABASE_URL connection string is configured."""
+        return bool(self.database_url.strip())
 
     @property
     def effective_knowledge_retrieval_enabled(self) -> bool:

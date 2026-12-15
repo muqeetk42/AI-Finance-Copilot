@@ -1,4 +1,4 @@
-# Reproducible pinned runtime dependencies for Finance Copilot backend (Phase 5.3).
+# Reproducible pinned runtime dependencies for Finance Copilot backend (Phase 6.1).
 # Development, testing, and security-audit tools live separately in requirements-dev.txt.
 
 # Core web framework, validation, and ASGI server
@@ -13,6 +13,22 @@ python-dotenv==1.2.4
 
 # Official Groq Python SDK for open-weight LLM inference
 groq==1.7.0
+
+# Database ORM, async PostgreSQL driver, and migrations (Phase 6.1)
+SQLAlchemy==2.1.10
+greenlet==3.5.6
+asyncpg==0.32.0
+alembic==1.20.1
+Mako==1.4.3
+MarkupSafe==3.0.4
+
+# Password hashing (Argon2id) and email validation (Phase 6.1)
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+cffi==2.1.1
+pycparser==3.12
+email-validator==2.4.0
+dnspython==2.9.2
 
 # Transitive runtime dependencies pinned for reproducibility
 annotated-doc==0.0.7
