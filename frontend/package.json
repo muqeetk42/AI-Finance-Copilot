@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/conversation.test.ts src/lib/formatting.test.ts src/lib/citations.test.ts src/lib/chatLifecycle.test.ts src/lib/auth.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/conversation.test.ts src/lib/formatting.test.ts src/lib/citations.test.ts src/lib/chatLifecycle.test.ts src/lib/auth.test.ts src/lib/profile.test.ts src/lib/conversations.test.ts"
   },
   "dependencies": {
     "next": "^16.5.1",

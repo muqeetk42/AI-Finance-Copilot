@@ -17,6 +17,20 @@ import type {
   ConversationHistoryItem,
   HealthResponsePayload,
 } from "../types/chat";
+import type {
+  ConversationDetailResponse,
+  ConversationListResponse,
+  ConversationMessageCreatePayload,
+  ConversationSummaryPayload,
+} from "../types/conversations";
+import type {
+  FinancialGoalCreatePayload,
+  FinancialGoalListResponse,
+  FinancialGoalPayload,
+  FinancialGoalUpdatePayload,
+  FinancialProfilePayload,
+  FinancialProfileUpdatePayload,
+} from "../types/profile";
 import { resolveActiveCsrfToken, setInMemoryCsrfToken } from "./auth.ts";
 
 // Standardize local default on `localhost:8000` so `localhost:3000` <-> `localhost:8000`
@@ -279,38 +293,37 @@ export async function logoutAccount(
   }
 }
 
-/**
- * Send an authenticated user chat message (plus bounded prior history) to `POST /chat`.
- */
-export async function sendChatMessage(
-  userMessage: string,
-  history?: ConversationHistoryItem[],
-  signal?: AbortSignal,
-  timeoutMs: number = DEFAULT_CHAT_REQUEST_TIMEOUT_MS
-): Promise<ChatResponsePayload> {
-  const requestBody: ChatRequestPayload =
-    history && history.length > 0
-      ? { message: userMessage, history }
-      : { message: userMessage };
-
-  const abortScope = createTimedAbortScope(timeoutMs, signal);
+/** Shared credentialed + CSRF-protected JSON helper for all authenticated backend endpoints. */
+async function authorizedJsonRequest<T>(
+  path: string,
+  options: {
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    body?: unknown;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  }
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_HEALTH_REQUEST_TIMEOUT_MS;
+  const abortScope = createTimedAbortScope(timeoutMs, options.signal);
   const csrfToken = resolveActiveCsrfToken();
   let httpResponse: Response;
 
   try {
     const headers: Record<string, string> = {
-      "Content-Type": "application/json",
       Accept: "application/json",
     };
-    if (csrfToken) {
+    if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    if (options.method !== "GET" && csrfToken) {
       headers["X-CSRF-Token"] = csrfToken;
     }
 
-    httpResponse = await fetch(`${API_BASE_URL}/chat`, {
-      method: "POST",
+    httpResponse = await fetch(`${API_BASE_URL}${path}`, {
+      method: options.method,
       headers,
       credentials: "include",
-      body: JSON.stringify(requestBody),
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: abortScope.signal,
     });
   } catch (caughtError: unknown) {
@@ -320,7 +333,7 @@ export async function sendChatMessage(
       );
     }
     if (
-      signal?.aborted ||
+      options.signal?.aborted ||
       (caughtError instanceof DOMException && caughtError.name === "AbortError")
     ) {
       throw caughtError instanceof Error
@@ -345,5 +358,224 @@ export async function sendChatMessage(
     throw new Error(await extractApiErrorDetail(httpResponse));
   }
 
-  return (await httpResponse.json()) as ChatResponsePayload;
+  if (httpResponse.status === 204) {
+    return undefined as T;
+  }
+
+  return (await httpResponse.json()) as T;
+}
+
+/**
+ * Send an authenticated user chat message (optionally persisted to a conversation) to `POST /chat`.
+ */
+export async function sendChatMessage(
+  userMessage: string,
+  history?: ConversationHistoryItem[],
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_CHAT_REQUEST_TIMEOUT_MS,
+  persistenceOptions?: {
+    conversationId?: string | null;
+    clientRequestId?: string | null;
+  }
+): Promise<ChatResponsePayload> {
+  const requestBody: ChatRequestPayload = {
+    message: userMessage,
+  };
+  if (history && history.length > 0 && !persistenceOptions?.conversationId) {
+    requestBody.history = history;
+  }
+  if (persistenceOptions?.conversationId) {
+    requestBody.conversation_id = persistenceOptions.conversationId;
+  }
+  if (persistenceOptions?.clientRequestId) {
+    requestBody.client_request_id = persistenceOptions.clientRequestId;
+  }
+
+  return authorizedJsonRequest<ChatResponsePayload>("/chat", {
+    method: "POST",
+    body: requestBody,
+    signal,
+    timeoutMs,
+  });
+}
+
+/** Read the authenticated user's financial profile and personalization consent settings. */
+export async function fetchFinancialProfile(
+  signal?: AbortSignal
+): Promise<FinancialProfilePayload> {
+  return authorizedJsonRequest<FinancialProfilePayload>("/profile", {
+    method: "GET",
+    signal,
+  });
+}
+
+/** Save partial or complete financial profile fields and personalization consent. */
+export async function updateFinancialProfile(
+  payload: FinancialProfileUpdatePayload,
+  signal?: AbortSignal
+): Promise<FinancialProfilePayload> {
+  return authorizedJsonRequest<FinancialProfilePayload>("/profile", {
+    method: "PUT",
+    body: payload,
+    signal,
+  });
+}
+
+/** Clear all saved financial profile values and disable personalization. */
+export async function clearFinancialProfile(
+  signal?: AbortSignal
+): Promise<FinancialProfilePayload> {
+  return authorizedJsonRequest<FinancialProfilePayload>("/profile", {
+    method: "DELETE",
+    signal,
+  });
+}
+
+/** List financial goals owned by the signed-in user. */
+export async function fetchFinancialGoals(
+  signal?: AbortSignal
+): Promise<FinancialGoalPayload[]> {
+  const res = await authorizedJsonRequest<FinancialGoalListResponse>("/goals", {
+    method: "GET",
+    signal,
+  });
+  return res.goals;
+}
+
+/** Create a new owned financial goal. */
+export async function createFinancialGoal(
+  payload: FinancialGoalCreatePayload,
+  signal?: AbortSignal
+): Promise<FinancialGoalPayload> {
+  return authorizedJsonRequest<FinancialGoalPayload>("/goals", {
+    method: "POST",
+    body: payload,
+    signal,
+  });
+}
+
+/** Update an owned financial goal by UUID. */
+export async function updateFinancialGoal(
+  goalId: string,
+  payload: FinancialGoalUpdatePayload,
+  signal?: AbortSignal
+): Promise<FinancialGoalPayload> {
+  return authorizedJsonRequest<FinancialGoalPayload>(
+    `/goals/${encodeURIComponent(goalId)}`,
+    {
+      method: "PATCH",
+      body: payload,
+      signal,
+    }
+  );
+}
+
+/** Delete an owned financial goal by UUID. */
+export async function deleteFinancialGoal(
+  goalId: string,
+  signal?: AbortSignal
+): Promise<void> {
+  await authorizedJsonRequest<void>(`/goals/${encodeURIComponent(goalId)}`, {
+    method: "DELETE",
+    signal,
+  });
+}
+
+/** List saved conversations owned by the signed-in user. */
+export async function fetchConversations(
+  signal?: AbortSignal
+): Promise<ConversationSummaryPayload[]> {
+  const res = await authorizedJsonRequest<ConversationListResponse>(
+    "/conversations",
+    {
+      method: "GET",
+      signal,
+    }
+  );
+  return res.conversations;
+}
+
+/** Create a new empty persisted conversation. */
+export async function createConversation(
+  title?: string | null,
+  signal?: AbortSignal
+): Promise<ConversationSummaryPayload> {
+  return authorizedJsonRequest<ConversationSummaryPayload>("/conversations", {
+    method: "POST",
+    body: title ? { title } : {},
+    signal,
+  });
+}
+
+/** Load bounded ordered messages and structured metadata for an owned conversation. */
+export async function fetchConversationDetail(
+  conversationId: string,
+  signal?: AbortSignal,
+  limit: number = 50,
+  beforeSequence?: number
+): Promise<ConversationDetailResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (beforeSequence !== undefined) {
+    params.set("before_sequence", String(beforeSequence));
+  }
+  return authorizedJsonRequest<ConversationDetailResponse>(
+    `/conversations/${encodeURIComponent(conversationId)}?${params.toString()}`,
+    {
+      method: "GET",
+      signal,
+    }
+  );
+}
+
+/** Rename an owned conversation. */
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+  signal?: AbortSignal
+): Promise<ConversationSummaryPayload> {
+  return authorizedJsonRequest<ConversationSummaryPayload>(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "PATCH",
+      body: { title },
+      signal,
+    }
+  );
+}
+
+/** Delete an owned conversation and its persisted messages. */
+export async function deleteConversation(
+  conversationId: string,
+  signal?: AbortSignal
+): Promise<void> {
+  await authorizedJsonRequest<void>(
+    `/conversations/${encodeURIComponent(conversationId)}`,
+    {
+      method: "DELETE",
+      signal,
+    }
+  );
+}
+
+/** Submit a chat message to a specific owned persistent conversation. */
+export async function sendConversationMessage(
+  conversationId: string,
+  userMessage: string,
+  clientRequestId: string | null,
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_CHAT_REQUEST_TIMEOUT_MS
+): Promise<ChatResponsePayload> {
+  const payload: ConversationMessageCreatePayload = {
+    message: userMessage,
+    client_request_id: clientRequestId ?? undefined,
+  };
+  return authorizedJsonRequest<ChatResponsePayload>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: "POST",
+      body: payload,
+      signal,
+      timeoutMs,
+    }
+  );
 }

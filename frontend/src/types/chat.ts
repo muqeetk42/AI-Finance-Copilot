@@ -29,6 +29,8 @@ export interface ConversationHistoryItem {
 export interface ChatRequestPayload {
   message: string;
   history?: ConversationHistoryItem[];
+  conversation_id?: string | null;
+  client_request_id?: string | null;
 }
 
 /** Aggregate token consumption breakdown returned alongside completions. */
@@ -230,6 +232,12 @@ export interface ChatResponsePayload {
   is_evidence_only_fallback?: boolean;
   calculation_summary_text?: string | null;
   knowledge_explanation_text?: string | null;
+  // Phase 6.2 persistence & transparent personalization fields
+  conversation_id?: string | null;
+  message_id?: string | null;
+  personalization_used?: boolean;
+  personalization_fields_used?: string[];
+  personalization_notice?: string | null;
 }
 
 /** Response body returned by `GET /health`. */
@@ -297,5 +305,8 @@ export interface ConversationMessage {
   isEvidenceOnlyFallback?: boolean;
   calculationSummaryText?: string | null;
   knowledgeExplanationText?: string | null;
+  personalizationUsed?: boolean;
+  personalizationFieldsUsed?: string[];
+  personalizationNotice?: string | null;
   createdAtIso: string;
 }

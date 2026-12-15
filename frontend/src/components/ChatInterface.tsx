@@ -1,43 +1,55 @@
 "use client";
 
 /**
- * Primary chat UI component for Finance Copilot (Phase 3.4B).
+ * Primary persistent chat workspace for Finance Copilot (Phase 6.2).
  *
- * Architectural notes:
- * - Conversation history stays strictly in local React state (`useState`) — no
- *   localStorage, cookies, or database persistence is used.
- * - Renders structured `CalculationCard` components directly from backend
- *   `calculations` (exact Decimal strings, never scraped from AI prose), keeping
- *   deterministic calculator results visually distinct from AI explanations.
- * - Handles conceptual replies, missing-parameter clarifications, successful
- *   calculations, deterministic fallbacks on Round-2 failures/truncation, partial
- *   and total tool failures, and provider errors cleanly.
- * - Renders inline `**bold**` markers safely via `<SafeFormattedText />` without
- *   `dangerouslySetInnerHTML`.
- * - Preserves "New Chat" reset with AbortController and session-ID race guard.
+ * Responsibilities:
+ * - Coordinates responsive `ConversationSidebar`, `ProfileGoalsModal`, optional
+ *   skippable financial onboarding, and authenticated database-backed conversations.
+ * - Keeps all private financial profile, goal, and conversation data in React state
+ *   sourced from PostgreSQL APIs — ZERO financial data stored in localStorage.
+ * - Preserves deterministic `CalculationCard` components, backend-validated
+ *   `KnowledgeSources` citations, safety notices, and explicit personalization
+ *   disclosures across conversation switches, reloads, and backend restarts.
+ * - Immediately wipes cached private state and aborts ALL in-flight fetches on
+ *   logout, session expiration, or account switching.
  */
 
-import React, { FormEvent, useEffect, useRef, useState } from "react";
+import React, { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import CalculationCard from "@/components/CalculationCard";
+import ConversationSidebar from "@/components/ConversationSidebar";
 import KnowledgeSources from "@/components/KnowledgeSources";
+import ProfileGoalsModal from "@/components/ProfileGoalsModal";
 import SafeFormattedText from "@/components/SafeFormattedText";
 import {
   AuthenticationRequiredError,
+  createConversation,
+  deleteConversation,
   fetchBackendHealth,
-  sendChatMessage,
+  fetchConversationDetail,
+  fetchConversations,
+  fetchFinancialGoals,
+  fetchFinancialProfile,
+  renameConversation,
+  sendConversationMessage,
+  updateFinancialProfile,
 } from "@/lib/api";
 import { shouldResetAccountChatState } from "@/lib/auth";
 import {
-  buildContextHistoryPayload,
-  DEFAULT_MAX_CONTEXT_CHARS,
-  DEFAULT_MAX_HISTORY_TURNS,
-  parsePositiveIntConfig,
   shouldCommitAsyncResponse,
 } from "@/lib/conversation";
+import {
+  generateClientRequestId,
+  mapChatResponseToAssistantMessage,
+  mapPersistedMessagesToConversationMessages,
+  sortConversationsByUpdated,
+} from "@/lib/conversations";
 import { formatCalculatorDisplayName } from "@/lib/formatting";
 import type { AuthUser } from "@/types/auth";
 import type { ConversationMessage, HealthResponsePayload } from "@/types/chat";
+import type { ConversationSummaryPayload } from "@/types/conversations";
+import type { FinancialGoalPayload, FinancialProfilePayload } from "@/types/profile";
 import styles from "./ChatInterface.module.css";
 
 interface ChatInterfaceProps {
@@ -46,106 +58,144 @@ interface ChatInterfaceProps {
   onSessionExpired: () => void;
 }
 
-/** Default experimental educational disclaimer shown persistently in the footer. */
 const DEFAULT_FINANCIAL_DISCLAIMER =
   "Finance Copilot is an experimental financial education assistant. Responses are for general educational purposes only, do not constitute personalized financial, investment, tax, or legal advice, and any numerical estimates or calculations are not independently verified.";
-
-// Configurable client-side context limits matching backend defaults.
-const MAX_HISTORY_TURNS = parsePositiveIntConfig(
-  process.env.NEXT_PUBLIC_MAX_HISTORY_TURNS,
-  DEFAULT_MAX_HISTORY_TURNS,
-  0
-);
-const MAX_CONTEXT_CHARS = parsePositiveIntConfig(
-  process.env.NEXT_PUBLIC_MAX_CONTEXT_CHARS,
-  DEFAULT_MAX_CONTEXT_CHARS,
-  500
-);
 
 export default function ChatInterface({
   currentUser,
   onLogout,
   onSessionExpired,
 }: ChatInterfaceProps): React.JSX.Element {
-  // Local-only React state holding the ordered list of user and assistant turns.
-  const [conversationMessages, setConversationMessages] = useState<
-    ConversationMessage[]
-  >([]);
+  // Persisted conversation list & active thread state (strictly React memory, synced with PostgreSQL).
+  const [conversations, setConversations] = useState<ConversationSummaryPayload[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [conversationMessages, setConversationMessages] = useState<ConversationMessage[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState<boolean>(false);
+  const [nextBeforeSequence, setNextBeforeSequence] = useState<number | null>(null);
+  const [isLoadingConversations, setIsLoadingConversations] = useState<boolean>(true);
+  const [isLoadingMessages, setIsLoadingMessages] = useState<boolean>(false);
 
-  // Controlled text value for the message input field.
+  // Persisted profile & goals state (strictly React memory).
+  const [profile, setProfile] = useState<FinancialProfilePayload | null>(null);
+  const [goals, setGoals] = useState<FinancialGoalPayload[]>([]);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(false);
+  const [profileModalTab, setProfileModalTab] = useState<"profile" | "goals">("profile");
+  const [isUpdatingOnboarding, setIsUpdatingOnboarding] = useState<boolean>(false);
+
+  // Responsive sidebar drawer state & composer controls.
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [draftMessage, setDraftMessage] = useState<string>("");
-
-  // Tracks whether a `POST /chat` request is currently in flight.
   const [isSendingMessage, setIsSendingMessage] = useState<boolean>(false);
-
-  // Tracks logout submission so double-clicks never trigger concurrent revocations.
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
-
-  // Holds any human-readable network, validation, or AI provider error message.
-  const [requestErrorMessage, setRequestErrorMessage] = useState<string | null>(
-    null
-  );
-
-  // Updates dynamically if the backend returns an updated disclaimer string.
+  const [requestErrorMessage, setRequestErrorMessage] = useState<string | null>(null);
   const [activeDisclaimer, setActiveDisclaimer] = useState<string>(
     DEFAULT_FINANCIAL_DISCLAIMER
   );
+  const [backendHealth, setBackendHealth] = useState<HealthResponsePayload | null>(null);
 
-  // Tracks lightweight backend readiness metadata from `GET /health` for the header badge.
-  const [backendHealth, setBackendHealth] =
-    useState<HealthResponsePayload | null>(null);
-
-  // Monotonically increasing session counter preventing stale in-flight replies
-  // from leaking into a freshly reset conversation after clicking "New Chat" or switching accounts.
+  // Concurrency guards against stale async resolutions across conversation switches & account switches.
   const conversationSessionIdRef = useRef<number>(0);
-
-  // Track active server-authenticated user ID to guarantee state wipe + abort on account changes.
   const previousUserIdRef = useRef<string | null>(currentUser.id);
-
-  // Monotonically increasing per-message sequence preventing same-millisecond key collisions (FC-017).
   const messageSequenceRef = useRef<number>(0);
-
-  // Synchronous submission lock preventing duplicate POST /chat calls before React re-renders (FC-017).
   const isSubmittingRef = useRef<boolean>(false);
-
-  // Holds the AbortController for the currently active `POST /chat` request.
   const activeAbortControllerRef = useRef<AbortController | null>(null);
-
-  // Reference used to keep the newest message scrolled into view smoothly.
+  const workspaceAbortControllerRef = useRef<AbortController | null>(null);
   const feedBottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (shouldResetAccountChatState(previousUserIdRef.current, currentUser.id)) {
-      conversationSessionIdRef.current += 1;
-      isSubmittingRef.current = false;
-      activeAbortControllerRef.current?.abort();
-      activeAbortControllerRef.current = null;
-      setConversationMessages([]);
-      setDraftMessage("");
-      setRequestErrorMessage(null);
-      setIsSendingMessage(false);
-    }
-    previousUserIdRef.current = currentUser.id;
-  }, [currentUser.id]);
+  const resetAllWorkspaceState = useCallback((): void => {
+    conversationSessionIdRef.current += 1;
+    isSubmittingRef.current = false;
+    activeAbortControllerRef.current?.abort();
+    activeAbortControllerRef.current = null;
+    workspaceAbortControllerRef.current?.abort();
+    workspaceAbortControllerRef.current = null;
 
-  useEffect(() => {
-    let isMounted = true;
-    fetchBackendHealth().then((healthData) => {
-      if (isMounted && healthData) {
-        setBackendHealth(healthData);
-      }
-    });
-    return () => {
-      isMounted = false;
-      activeAbortControllerRef.current?.abort();
-    };
+    setConversations([]);
+    setActiveConversationId(null);
+    setConversationMessages([]);
+    setHasMoreMessages(false);
+    setNextBeforeSequence(null);
+    setProfile(null);
+    setGoals([]);
+    setIsProfileModalOpen(false);
+    setIsMobileSidebarOpen(false);
+    setDraftMessage("");
+    setRequestErrorMessage(null);
+    setIsSendingMessage(false);
+    setIsLoadingMessages(false);
   }, []);
 
+  // Wipe and abort immediately whenever the authenticated account changes.
   useEffect(() => {
-    feedBottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [conversationMessages, isSendingMessage]);
+    if (shouldResetAccountChatState(previousUserIdRef.current, currentUser.id)) {
+      resetAllWorkspaceState();
+    }
+    previousUserIdRef.current = currentUser.id;
+  }, [currentUser.id, resetAllWorkspaceState]);
 
-  /** Compute concise header badge text and styling reflecting live AI, routing, and RAG mode. */
+  // Initial load for the signed-in user: health, conversation list, financial profile, goals.
+  useEffect(() => {
+    let isMounted = true;
+    const workspaceController = new AbortController();
+    workspaceAbortControllerRef.current = workspaceController;
+    setIsLoadingConversations(true);
+
+    async function loadInitialWorkspace(): Promise<void> {
+      try {
+        const [healthData, convList, loadedProfile, loadedGoals] = await Promise.all([
+          fetchBackendHealth(),
+          fetchConversations(workspaceController.signal),
+          fetchFinancialProfile(workspaceController.signal),
+          fetchFinancialGoals(workspaceController.signal),
+        ]);
+        if (!isMounted || workspaceController.signal.aborted) {
+          return;
+        }
+        if (healthData) {
+          setBackendHealth(healthData);
+        }
+        setConversations(sortConversationsByUpdated(convList));
+        setProfile(loadedProfile);
+        setGoals(loadedGoals);
+      } catch (caughtError: unknown) {
+        if (
+          !isMounted ||
+          workspaceController.signal.aborted ||
+          (caughtError instanceof DOMException && caughtError.name === "AbortError")
+        ) {
+          return;
+        }
+        if (caughtError instanceof AuthenticationRequiredError) {
+          resetAllWorkspaceState();
+          onSessionExpired();
+          return;
+        }
+        setRequestErrorMessage(
+          caughtError instanceof Error
+            ? caughtError.message
+            : "Unable to load your saved conversations and profile."
+        );
+      } finally {
+        if (isMounted && !workspaceController.signal.aborted) {
+          setIsLoadingConversations(false);
+        }
+      }
+    }
+
+    void loadInitialWorkspace();
+    return () => {
+      isMounted = false;
+      workspaceController.abort();
+      activeAbortControllerRef.current?.abort();
+    };
+  }, [currentUser.id, onSessionExpired, resetAllWorkspaceState]);
+
+  useEffect(() => {
+    if (!isLoadingMessages) {
+      feedBottomAnchorRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [conversationMessages, isSendingMessage, isLoadingMessages]);
+
   function getHeaderBadgeInfo(): {
     label: string;
     variant: "live" | "preview" | "mock";
@@ -187,32 +237,199 @@ export default function ChatInterface({
     };
   }
 
-  /**
-   * Reset the current conversation cleanly and invalidate any in-flight request
-   * so its eventual response or abort error can never appear in the fresh session.
-   */
+  /** Start a blank draft conversation without discarding existing saved conversations. */
   function handleNewChat(): void {
     conversationSessionIdRef.current += 1;
     isSubmittingRef.current = false;
+    activeAbortControllerRef.current?.abort();
+    activeAbortControllerRef.current = null;
 
-    if (activeAbortControllerRef.current) {
-      activeAbortControllerRef.current.abort();
-      activeAbortControllerRef.current = null;
-    }
-
+    setActiveConversationId(null);
     setConversationMessages([]);
+    setHasMoreMessages(false);
+    setNextBeforeSequence(null);
     setDraftMessage("");
     setRequestErrorMessage(null);
     setIsSendingMessage(false);
+    setIsLoadingMessages(false);
   }
 
-  /** Abort in-flight work, wipe client chat state, and revoke the server session. */
+  /** Open an existing PostgreSQL-persisted conversation and restore rich cards. */
+  async function handleSelectConversation(conversationId: string): Promise<void> {
+    if (conversationId === activeConversationId && conversationMessages.length > 0) {
+      return;
+    }
+    conversationSessionIdRef.current += 1;
+    isSubmittingRef.current = false;
+    activeAbortControllerRef.current?.abort();
+
+    const loadSessionId = conversationSessionIdRef.current;
+    const loadController = new AbortController();
+    activeAbortControllerRef.current = loadController;
+
+    setActiveConversationId(conversationId);
+    setConversationMessages([]);
+    setHasMoreMessages(false);
+    setNextBeforeSequence(null);
+    setRequestErrorMessage(null);
+    setIsSendingMessage(false);
+    setIsLoadingMessages(true);
+
+    try {
+      const detail = await fetchConversationDetail(
+        conversationId,
+        loadController.signal
+      );
+      if (!shouldCommitAsyncResponse(loadSessionId, conversationSessionIdRef.current)) {
+        return;
+      }
+      setConversationMessages(
+        mapPersistedMessagesToConversationMessages(detail.messages)
+      );
+      setHasMoreMessages(detail.has_more);
+      setNextBeforeSequence(detail.next_before_sequence);
+    } catch (caughtError: unknown) {
+      if (
+        !shouldCommitAsyncResponse(loadSessionId, conversationSessionIdRef.current) ||
+        (caughtError instanceof DOMException && caughtError.name === "AbortError")
+      ) {
+        return;
+      }
+      if (caughtError instanceof AuthenticationRequiredError) {
+        resetAllWorkspaceState();
+        onSessionExpired();
+        return;
+      }
+      setRequestErrorMessage(
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Unable to load selected conversation."
+      );
+    } finally {
+      if (activeAbortControllerRef.current === loadController) {
+        activeAbortControllerRef.current = null;
+      }
+      if (shouldCommitAsyncResponse(loadSessionId, conversationSessionIdRef.current)) {
+        setIsLoadingMessages(false);
+      }
+    }
+  }
+
+  /** Load older messages using bounded sequence pagination. */
+  async function handleLoadEarlierMessages(): Promise<void> {
+    if (!activeConversationId || nextBeforeSequence === null || isLoadingMessages) {
+      return;
+    }
+    const targetConvId = activeConversationId;
+    const loadSessionId = conversationSessionIdRef.current;
+    const controller = new AbortController();
+    activeAbortControllerRef.current = controller;
+    setIsLoadingMessages(true);
+    try {
+      const detail = await fetchConversationDetail(
+        targetConvId,
+        controller.signal,
+        50,
+        nextBeforeSequence
+      );
+      if (!shouldCommitAsyncResponse(loadSessionId, conversationSessionIdRef.current)) {
+        return;
+      }
+      const olderMessages = mapPersistedMessagesToConversationMessages(detail.messages);
+      setConversationMessages((prev) => [...olderMessages, ...prev]);
+      setHasMoreMessages(detail.has_more);
+      setNextBeforeSequence(detail.next_before_sequence);
+    } catch (caughtError: unknown) {
+      if (caughtError instanceof AuthenticationRequiredError) {
+        resetAllWorkspaceState();
+        onSessionExpired();
+        return;
+      }
+      if (!(caughtError instanceof DOMException && caughtError.name === "AbortError")) {
+        setRequestErrorMessage(
+          caughtError instanceof Error
+            ? caughtError.message
+            : "Could not load earlier messages."
+        );
+      }
+    } finally {
+      if (activeAbortControllerRef.current === controller) {
+        activeAbortControllerRef.current = null;
+      }
+      if (shouldCommitAsyncResponse(loadSessionId, conversationSessionIdRef.current)) {
+        setIsLoadingMessages(false);
+      }
+    }
+  }
+
+  async function handleRenameConversation(
+    conversationId: string,
+    newTitle: string
+  ): Promise<void> {
+    try {
+      const updated = await renameConversation(conversationId, newTitle);
+      setConversations((prev) =>
+        sortConversationsByUpdated(
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        )
+      );
+    } catch (caughtError: unknown) {
+      if (caughtError instanceof AuthenticationRequiredError) {
+        resetAllWorkspaceState();
+        onSessionExpired();
+        return;
+      }
+      throw caughtError;
+    }
+  }
+
+  async function handleDeleteConversation(conversationId: string): Promise<void> {
+    try {
+      await deleteConversation(conversationId);
+      setConversations((prev) => prev.filter((item) => item.id !== conversationId));
+      if (activeConversationId === conversationId) {
+        handleNewChat();
+      }
+    } catch (caughtError: unknown) {
+      if (caughtError instanceof AuthenticationRequiredError) {
+        resetAllWorkspaceState();
+        onSessionExpired();
+        return;
+      }
+      throw caughtError;
+    }
+  }
+
+  async function handleSkipOnboarding(): Promise<void> {
+    if (isUpdatingOnboarding) {
+      return;
+    }
+    setIsUpdatingOnboarding(true);
+    try {
+      const updated = await updateFinancialProfile({ onboarding_status: "skipped" });
+      setProfile(updated);
+    } catch (caughtError: unknown) {
+      if (caughtError instanceof AuthenticationRequiredError) {
+        resetAllWorkspaceState();
+        onSessionExpired();
+        return;
+      }
+      setRequestErrorMessage(
+        caughtError instanceof Error
+          ? caughtError.message
+          : "Could not update onboarding status."
+      );
+    } finally {
+      setIsUpdatingOnboarding(false);
+    }
+  }
+
   async function handleSignOutClick(): Promise<void> {
     if (isLoggingOut) {
       return;
     }
     setIsLoggingOut(true);
-    handleNewChat();
+    resetAllWorkspaceState();
     try {
       await onLogout();
     } finally {
@@ -221,8 +438,8 @@ export default function ChatInterface({
   }
 
   /**
-   * Handle form submission: capture bounded prior history before appending the new
-   * user turn, call `POST /chat`, and commit the reply only if the session is unchanged.
+   * Persist the user + assistant exchange via `/conversations/{id}/messages` with an
+   * idempotent `client_request_id` and no stale leakage across conversation or account switches.
    */
   async function handleSendMessage(
     formEvent: FormEvent<HTMLFormElement>
@@ -235,19 +452,11 @@ export default function ChatInterface({
     }
     isSubmittingRef.current = true;
 
-    // Build chronological prior context BEFORE appending the current prompt so
-    // the latest user message is never duplicated inside `history`.
-    const outgoingHistory = buildContextHistoryPayload(
-      conversationMessages,
-      trimmedInput,
-      MAX_HISTORY_TURNS,
-      MAX_CONTEXT_CHARS
-    );
-
     setRequestErrorMessage(null);
     const requestSessionId = conversationSessionIdRef.current;
     const requestAbortController = new AbortController();
     activeAbortControllerRef.current = requestAbortController;
+    const clientRequestId = generateClientRequestId();
 
     messageSequenceRef.current += 1;
     const outgoingUserMessageId = `user-${requestSessionId}-${messageSequenceRef.current}`;
@@ -266,85 +475,36 @@ export default function ChatInterface({
     setIsSendingMessage(true);
 
     try {
-      const backendResponse = await sendChatMessage(
+      let targetConversationId = activeConversationId;
+      if (targetConversationId === null) {
+        const createdThread = await createConversation(
+          undefined,
+          requestAbortController.signal
+        );
+        if (!shouldCommitAsyncResponse(requestSessionId, conversationSessionIdRef.current)) {
+          return;
+        }
+        targetConversationId = createdThread.id;
+        setActiveConversationId(createdThread.id);
+        setConversations((prev) => sortConversationsByUpdated([createdThread, ...prev]));
+      }
+
+      const backendResponse = await sendConversationMessage(
+        targetConversationId,
         trimmedInput,
-        outgoingHistory,
+        clientRequestId,
         requestAbortController.signal
       );
 
-      // Discard stale responses if the user clicked "New Chat" while awaiting the reply.
-      if (
-        !shouldCommitAsyncResponse(
-          requestSessionId,
-          conversationSessionIdRef.current
-        )
-      ) {
+      if (!shouldCommitAsyncResponse(requestSessionId, conversationSessionIdRef.current)) {
         return;
       }
 
       messageSequenceRef.current += 1;
-      const incomingAssistantMessage: ConversationMessage = {
-        id: `assistant-${requestSessionId}-${messageSequenceRef.current}`,
-        senderRole: "assistant",
-        content: backendResponse.reply,
-        isMockResponse: backendResponse.is_mock,
-        modelName: backendResponse.model,
-        wasTruncated: Boolean(backendResponse.was_truncated),
-        truncationNotice: backendResponse.truncation_notice,
-        orchestrationStatus: backendResponse.orchestration_status,
-        explanationStatus: backendResponse.explanation_status,
-        explanationSource: backendResponse.explanation_source,
-        explanationNotice: backendResponse.explanation_notice,
-        deterministicSummary: backendResponse.deterministic_summary,
-        calculations: backendResponse.calculations ?? [],
-        failedToolCalls: backendResponse.failed_tool_calls ?? [],
-        displayCurrency: null,
-        inferenceRequestCount: backendResponse.inference_request_count,
-        queryRoute: backendResponse.query_route ?? null,
-        routingReasonCode: backendResponse.routing_reason_code ?? null,
-        retrievalPolicy: backendResponse.retrieval_policy ?? null,
-        retrievalStatus: backendResponse.retrieval_status ?? null,
-        generationStatus: backendResponse.generation_status ?? null,
-        knowledgeCitations: backendResponse.knowledge_citations ?? [],
-        retrievedEvidenceSources:
-          backendResponse.retrieved_evidence_sources ?? [],
-        retrievedSourceIds: backendResponse.retrieved_source_ids ?? [],
-        citedSourceIds: backendResponse.cited_source_ids ?? [],
-        citationValidationStatus:
-          backendResponse.citation_validation_status ?? null,
-        knowledgeNotices: backendResponse.knowledge_notices ?? [],
-        containsUnreviewedPreviewEvidence: Boolean(
-          backendResponse.contains_unreviewed_preview_evidence
-        ),
-        containsHistoricalEvidence: Boolean(
-          backendResponse.contains_historical_evidence
-        ),
-        sourcesHumanApproved: Boolean(backendResponse.sources_human_approved),
-        groundingVerificationStatus:
-          backendResponse.grounding_verification_status ?? null,
-        groundingVerificationIssues:
-          backendResponse.grounding_verification_issues ?? [],
-        calculatorVerificationStatus:
-          backendResponse.calculator_verification_status ?? null,
-        calculatorVerificationIssues:
-          backendResponse.calculator_verification_issues ?? [],
-        approvedForProductionUse: Boolean(
-          backendResponse.approved_for_production_use
-        ),
-        missingInformationFields:
-          backendResponse.missing_information_fields ?? [],
-        clarificationReason: backendResponse.clarification_reason ?? null,
-        knowledgeLimitationReason:
-          backendResponse.knowledge_limitation_reason ?? null,
-        isEvidenceOnlyFallback: Boolean(
-          backendResponse.is_evidence_only_fallback
-        ),
-        calculationSummaryText:
-          backendResponse.calculation_summary_text ?? null,
-        knowledgeExplanationText:
-          backendResponse.knowledge_explanation_text ?? null,
-        createdAtIso: backendResponse.timestamp,
-      };
+      const incomingAssistantMessage = mapChatResponseToAssistantMessage(
+        backendResponse,
+        `assistant-${requestSessionId}-${messageSequenceRef.current}`
+      );
 
       setConversationMessages((previousMessages) => [
         ...previousMessages,
@@ -354,26 +514,31 @@ export default function ChatInterface({
       if (backendResponse.disclaimer) {
         setActiveDisclaimer(backendResponse.disclaimer);
       }
+
+      // Sync sidebar summary (auto-title & updated count) silently.
+      fetchConversations(workspaceAbortControllerRef.current?.signal)
+        .then((refreshed) => {
+          if (shouldCommitAsyncResponse(requestSessionId, conversationSessionIdRef.current)) {
+            setConversations(sortConversationsByUpdated(refreshed));
+          }
+        })
+        .catch(() => {
+          // Ignore secondary sidebar sync errors; message turn is already persisted.
+        });
     } catch (caughtError: unknown) {
       if (
-        !shouldCommitAsyncResponse(
-          requestSessionId,
-          conversationSessionIdRef.current
-        ) ||
-        (caughtError instanceof DOMException &&
-          caughtError.name === "AbortError")
+        !shouldCommitAsyncResponse(requestSessionId, conversationSessionIdRef.current) ||
+        (caughtError instanceof DOMException && caughtError.name === "AbortError")
       ) {
         return;
       }
 
       if (caughtError instanceof AuthenticationRequiredError) {
-        handleNewChat();
+        resetAllWorkspaceState();
         onSessionExpired();
         return;
       }
 
-      // Remove the failed user message so failed turns never contaminate future history,
-      // and restore the draft text into the input bar so the user can retry cleanly.
       setConversationMessages((previousMessages) =>
         previousMessages.filter(
           (messageItem) => messageItem.id !== outgoingUserMessageId
@@ -390,12 +555,7 @@ export default function ChatInterface({
       if (activeAbortControllerRef.current === requestAbortController) {
         activeAbortControllerRef.current = null;
       }
-      if (
-        shouldCommitAsyncResponse(
-          requestSessionId,
-          conversationSessionIdRef.current
-        )
-      ) {
+      if (shouldCommitAsyncResponse(requestSessionId, conversationSessionIdRef.current)) {
         isSubmittingRef.current = false;
         setIsSendingMessage(false);
       }
@@ -404,78 +564,163 @@ export default function ChatInterface({
 
   const headerBadge = getHeaderBadgeInfo();
   const canResetChat =
+    activeConversationId !== null ||
     conversationMessages.length > 0 ||
     draftMessage.length > 0 ||
     requestErrorMessage !== null ||
     isSendingMessage;
 
+  const showOnboardingBanner =
+    !isLoadingConversations &&
+    profile !== null &&
+    profile.onboarding_status === "not_started" &&
+    !isProfileModalOpen;
+
   return (
-    <main className={styles.pageWrapper}>
+    <main className={styles.workspaceWrapper}>
+      <ConversationSidebar
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        isLoading={isLoadingConversations}
+        isBusy={isSendingMessage || isLoggingOut}
+        isMobileOpen={isMobileSidebarOpen}
+        onCloseMobile={() => setIsMobileSidebarOpen(false)}
+        onNewConversation={handleNewChat}
+        onSelectConversation={(id) => void handleSelectConversation(id)}
+        onRenameConversation={handleRenameConversation}
+        onDeleteConversation={handleDeleteConversation}
+      />
+
       <section className={styles.chatCard} aria-label="Finance Copilot Chat">
-        {/* Top Product Header with Status Badge and New Chat Reset Button */}
         <header className={styles.header}>
-          <div className={styles.brandGroup}>
-            <h1 className={styles.productTitle}>Finance Copilot</h1>
-            <p className={styles.subtitle}>
-              Experimental financial education assistant · deterministic
-              calculators &amp; cited official sources separated from AI prose
-            </p>
-          </div>
-          <div className={styles.headerActions}>
-            <span
-              className={styles.userIdentityBadge}
-              title={`Signed in as ${currentUser.display_name} (${currentUser.email})`}
-            >
-              Signed in: {currentUser.display_name}
-            </span>
-            <span
-              className={`${styles.phaseBadge} ${
-                headerBadge.variant === "live"
-                  ? styles.aiStatusBadge
-                  : headerBadge.variant === "preview"
-                    ? styles.previewStatusBadge
-                    : styles.mockStatusBadge
-              }`}
-            >
-              {headerBadge.label}
-            </span>
-            <button
-              type="button"
-              className={styles.newChatButton}
-              onClick={handleNewChat}
-              disabled={!canResetChat || isLoggingOut}
-            >
-              New Chat
-            </button>
-            <button
-              type="button"
-              className={styles.logoutButton}
-              onClick={() => void handleSignOutClick()}
-              disabled={isLoggingOut}
-            >
-              {isLoggingOut ? "Signing out…" : "Log out"}
-            </button>
+          <div className={styles.headerTopRow}>
+            <div className={styles.brandGroup}>
+              <h1 className={styles.productTitle}>Finance Copilot</h1>
+              <p className={styles.subtitle}>
+                Experimental financial education assistant · deterministic
+                calculators, citations &amp; optional saved personalization
+              </p>
+            </div>
+            <div className={styles.headerActions}>
+              <button
+                type="button"
+                className={styles.mobileHistoryButton}
+                onClick={() => setIsMobileSidebarOpen(true)}
+                aria-label="Open saved conversation history"
+              >
+                History ({conversations.length})
+              </button>
+              <button
+                type="button"
+                className={`${styles.profileButton} ${
+                  profile?.personalization_enabled ? styles.profileButtonActive : ""
+                }`}
+                onClick={() => {
+                  setProfileModalTab("profile");
+                  setIsProfileModalOpen(true);
+                }}
+              >
+                {profile?.personalization_enabled
+                  ? "Profile · Personalized"
+                  : "Profile & Goals"}
+              </button>
+              <span
+                className={styles.userIdentityBadge}
+                title={`Signed in as ${currentUser.display_name} (${currentUser.email})`}
+              >
+                Signed in: {currentUser.display_name}
+              </span>
+              <span
+                className={`${styles.phaseBadge} ${
+                  headerBadge.variant === "live"
+                    ? styles.aiStatusBadge
+                    : headerBadge.variant === "preview"
+                      ? styles.previewStatusBadge
+                      : styles.mockStatusBadge
+                }`}
+              >
+                {headerBadge.label}
+              </span>
+              <button
+                type="button"
+                className={styles.newChatButton}
+                onClick={handleNewChat}
+                disabled={!canResetChat || isLoggingOut}
+              >
+                New Chat
+              </button>
+              <button
+                type="button"
+                className={styles.logoutButton}
+                onClick={() => void handleSignOutClick()}
+                disabled={isLoggingOut}
+              >
+                {isLoggingOut ? "Signing out…" : "Log out"}
+              </button>
+            </div>
           </div>
         </header>
 
-        {/* Scrollable Conversation History */}
+        {showOnboardingBanner && (
+          <div className={styles.onboardingBanner} role="region" aria-label="Optional financial onboarding">
+            <div className={styles.onboardingText}>
+              <strong>Optional Financial Setup:</strong> Save your preferred currency,
+              expenses, or goals to personalize calculations (or skip and ask questions
+              right away).
+            </div>
+            <div className={styles.onboardingActions}>
+              <button
+                type="button"
+                className={styles.onboardingPrimaryBtn}
+                onClick={() => {
+                  setProfileModalTab("profile");
+                  setIsProfileModalOpen(true);
+                }}
+              >
+                Set Up Profile &amp; Goals
+              </button>
+              <button
+                type="button"
+                className={styles.onboardingSkipBtn}
+                onClick={() => void handleSkipOnboarding()}
+                disabled={isUpdatingOnboarding}
+              >
+                {isUpdatingOnboarding ? "Skipping…" : "Skip for Now"}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div
           className={styles.messageFeed}
           role="log"
           aria-live="polite"
-          aria-busy={isSendingMessage}
+          aria-busy={isSendingMessage || isLoadingMessages}
         >
-          {conversationMessages.length === 0 ? (
+          {hasMoreMessages && !isLoadingMessages && (
+            <div className={styles.loadEarlierRow}>
+              <button
+                type="button"
+                className={styles.loadEarlierButton}
+                onClick={() => void handleLoadEarlierMessages()}
+              >
+                Load earlier messages
+              </button>
+            </div>
+          )}
+
+          {isLoadingMessages && conversationMessages.length === 0 ? (
+            <div className={styles.loadingBubble} role="status">
+              Loading saved conversation history…
+            </div>
+          ) : conversationMessages.length === 0 ? (
             <div className={styles.emptyState}>
-              <p className={styles.emptyStateTitle}>
-                Welcome to Finance Copilot
-              </p>
+              <p className={styles.emptyStateTitle}>Welcome to Finance Copilot</p>
               <p className={styles.emptyStateDescription}>
                 Ask an educational question or calculate compound interest,
                 recurring investments (SIP), loan EMI, emergency fund targets,
-                or monthly savings goals—and feel free to ask follow-up
-                questions to adjust assumptions. Deterministic calculator
-                results are displayed separately from AI explanations.
+                or savings goals. Saved conversations and optional profile
+                settings stay private to your account.
               </p>
             </div>
           ) : (
@@ -593,6 +838,9 @@ export default function ChatInterface({
                           : `${knowledgeCitations.length} Cited Sources`}
                       </span>
                     )}
+                    {!isUser && messageItem.personalizationUsed && (
+                      <span className={styles.personalizedTag}>Personalized</span>
+                    )}
                     {!isUser &&
                       messageItem.containsUnreviewedPreviewEvidence && (
                         <span className={styles.previewTag}>
@@ -609,7 +857,6 @@ export default function ChatInterface({
                     )}
                   </div>
 
-                  {/* Structured Deterministic Financial Calculation Card(s) — Always Separate from Knowledge Prose */}
                   {!isUser && calculations.length > 0 && (
                     <div className={styles.calculationCardsStack}>
                       {calculations.map((calcItem) => (
@@ -621,7 +868,6 @@ export default function ChatInterface({
                     </div>
                   )}
 
-                  {/* Partial or Complete Tool Failure Details */}
                   {!isUser && failedToolCalls.length > 0 && (
                     <div className={styles.toolFailureBox} role="note">
                       <p className={styles.toolFailureTitle}>
@@ -641,12 +887,20 @@ export default function ChatInterface({
                     </div>
                   )}
 
-                  {/* Assistant Explanation, Clarification, Limitation, or Combined Prose */}
                   <div
                     className={`${styles.messageBubble} ${
                       isUser ? styles.userBubble : styles.assistantBubble
                     }`}
                   >
+                    {!isUser &&
+                      messageItem.personalizationUsed &&
+                      messageItem.personalizationNotice && (
+                        <div className={styles.personalizationBanner} role="note">
+                          <strong>Saved Profile Context Used:</strong>{" "}
+                          {messageItem.personalizationNotice}
+                        </div>
+                      )}
+
                     {!isUser && isClarification && (
                       <div className={styles.clarificationBanner} role="note">
                         <strong>Clarification Required (0 AI calls):</strong>{" "}
@@ -722,7 +976,6 @@ export default function ChatInterface({
                       />
                     )}
 
-                    {/* Show deterministic fallback summary beneath a truncated AI reply */}
                     {!isUser &&
                       !isDeterministicFallback &&
                       messageItem.wasTruncated &&
@@ -745,7 +998,6 @@ export default function ChatInterface({
                     )}
                   </div>
 
-                  {/* Backend-Validated Knowledge Source Citations (Strictly Separate from Calculation Cards) */}
                   {!isUser && hasKnowledgeSourcesToShow && (
                     <KnowledgeSources
                       knowledgeCitations={knowledgeCitations}
@@ -771,17 +1023,15 @@ export default function ChatInterface({
             })
           )}
 
-          {/* Explicit Loading State */}
           {isSendingMessage && (
             <div className={styles.loadingBubble} role="status">
-              Computing &amp; generating educational response…
+              Computing &amp; saving educational response…
             </div>
           )}
 
           <div ref={feedBottomAnchorRef} />
         </div>
 
-        {/* Explicit Error State */}
         {requestErrorMessage && (
           <div className={styles.errorBanner} role="alert">
             <span>{requestErrorMessage}</span>
@@ -795,15 +1045,14 @@ export default function ChatInterface({
           </div>
         )}
 
-        {/* Message Input Bar + Persistent Financial Disclaimer */}
         <footer className={styles.composerSection}>
-          <form className={styles.inputForm} onSubmit={handleSendMessage}>
+          <form className={styles.inputForm} onSubmit={(e) => void handleSendMessage(e)}>
             <input
               type="text"
               name="message"
               aria-label="Ask a financial question"
               className={styles.messageInput}
-              placeholder="Ask a financial question or follow up on our conversation…"
+              placeholder="Ask a financial question or follow up on your conversation…"
               value={draftMessage}
               onChange={(changeEvent) =>
                 setDraftMessage(changeEvent.target.value)
@@ -824,6 +1073,20 @@ export default function ChatInterface({
           <p className={styles.disclaimerText}>{activeDisclaimer}</p>
         </footer>
       </section>
+
+      <ProfileGoalsModal
+        isOpen={isProfileModalOpen}
+        initialTab={profileModalTab}
+        profile={profile}
+        goals={goals}
+        onClose={() => setIsProfileModalOpen(false)}
+        onProfileUpdated={(updated) => setProfile(updated)}
+        onGoalsUpdated={(updatedGoals) => setGoals(updatedGoals)}
+        onSessionExpired={() => {
+          resetAllWorkspaceState();
+          onSessionExpired();
+        }}
+      />
     </main>
   );
 }
