@@ -18,7 +18,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.tsx"],
     pool: "threads",
-    isolate: false,
+    isolate: true,
     fileParallelism: false,
     maxWorkers: 1,
     css: {

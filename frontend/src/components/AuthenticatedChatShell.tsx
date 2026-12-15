@@ -81,6 +81,12 @@ export default function AuthenticatedChatShell(): React.JSX.Element {
     router.replace("/login?reason=session_expired");
   }, [router]);
 
+  const handleAccountDeleted = useCallback((): void => {
+    setInMemoryCsrfToken(null);
+    setShellState({ status: "redirecting", user: null, errorMessage: null });
+    router.replace("/login?reason=account_deleted");
+  }, [router]);
+
   if (shellState.status === "checking" || shellState.status === "redirecting") {
     return (
       <main className={styles.statusWrapper}>
@@ -127,6 +133,7 @@ export default function AuthenticatedChatShell(): React.JSX.Element {
       key={shellState.user.id}
       currentUser={shellState.user}
       onLogout={handleLogout}
+      onAccountDeleted={handleAccountDeleted}
       onSessionExpired={handleSessionExpired}
     />
   );

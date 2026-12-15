@@ -4,6 +4,9 @@
  */
 
 import type {
+  AccountDataExportPayload,
+  AccountDeleteRequestPayload,
+  AccountDeleteResponsePayload,
   AuthSessionResponse,
   AuthUser,
   LoginRequestPayload,
@@ -589,4 +592,79 @@ export async function sendConversationMessage(
       timeoutMs,
     }
   );
+}
+
+/** Export the signed-in user's stored profile, goals, and conversations (`GET /account/export`). */
+export async function exportAccountData(
+  signal?: AbortSignal
+): Promise<AccountDataExportPayload> {
+  return authorizedJsonRequest<AccountDataExportPayload>("/account/export", {
+    method: "GET",
+    signal,
+  });
+}
+
+/**
+ * Permanently delete the signed-in user's account after explicit password reauthentication
+ * (`POST /account/delete`). Wrong-password HTTP 401 keeps the user signed in with an inline error,
+ * whereas an expired session still throws `AuthenticationRequiredError`.
+ */
+export async function deleteAccount(
+  payload: AccountDeleteRequestPayload,
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_HEALTH_REQUEST_TIMEOUT_MS
+): Promise<AccountDeleteResponsePayload> {
+  const abortScope = createTimedAbortScope(timeoutMs, signal);
+  const csrfToken = resolveActiveCsrfToken();
+  let httpResponse: Response;
+
+  try {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    };
+    if (csrfToken) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
+    httpResponse = await fetch(`${API_BASE_URL}/account/delete`, {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify(payload),
+      signal: abortScope.signal,
+    });
+  } catch (caughtError: unknown) {
+    if (abortScope.didTimeout()) {
+      throw new Error("Account deletion request timed out. Please try again.");
+    }
+    if (
+      signal?.aborted ||
+      (caughtError instanceof DOMException && caughtError.name === "AbortError")
+    ) {
+      throw caughtError instanceof Error
+        ? caughtError
+        : new DOMException("Request cancelled.", "AbortError");
+    }
+    throw new Error(
+      `Unable to reach the Finance Copilot backend at ${API_BASE_URL}. Please ensure the FastAPI server is running.`
+    );
+  } finally {
+    abortScope.cleanup();
+  }
+
+  if (httpResponse.status === 401) {
+    const detail = await extractApiErrorDetail(httpResponse);
+    if (/password/i.test(detail)) {
+      throw new Error(detail);
+    }
+    setInMemoryCsrfToken(null);
+    throw new AuthenticationRequiredError(detail);
+  }
+
+  if (!httpResponse.ok) {
+    throw new Error(await extractApiErrorDetail(httpResponse));
+  }
+
+  setInMemoryCsrfToken(null);
+  return (await httpResponse.json()) as AccountDeleteResponsePayload;
 }

@@ -191,4 +191,139 @@ describe("ProfileGoalsModal component", () => {
     await user.click(screen.getByRole("button", { name: "Log out" }));
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves active Goals tab across parent goal refreshes and supports export and account deletion", async () => {
+    const onAccountDeleted = vi.fn();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/goals") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify(
+            buildGoal({
+              id: "goal-new",
+              name: body.name,
+              target_amount: body.target_amount,
+              current_saved_amount: body.current_saved_amount,
+            })
+          ),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/account/export") && init?.method === "GET") {
+        return new Response(
+          JSON.stringify({
+            exported_at: "2026-12-15T18:00:00Z",
+            privacy_notice: "Credential-free export.",
+            retention_and_external_ai_notice: "Backups follow retention schedule.",
+            account: {
+              id: "user-1",
+              email: "alice@example.com",
+              display_name: "Alice Morgan",
+              created_at: "2026-12-15T00:00:00Z",
+            },
+            financial_profile: buildProfile(),
+            financial_goals: [buildGoal()],
+            conversations: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.endsWith("/account/delete") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.password !== "correct passphrase") {
+          return new Response(
+            JSON.stringify({ detail: "Current password verification failed." }),
+            { status: 401, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            deleted: true,
+            message: "Account deleted.",
+            backup_and_external_ai_notice: "Backups expire per retention policy.",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Stateful wrapper simulating ChatInterface updating `goals` prop after goal save.
+    function StatefulModalHarness(): React.JSX.Element {
+      const [goalsState, setGoalsState] = React.useState<FinancialGoalPayload[]>([buildGoal()]);
+      return (
+        <ProfileGoalsModal
+          isOpen={true}
+          initialTab="profile"
+          currentUser={{
+            id: "user-1",
+            email: "alice@example.com",
+            display_name: "Alice Morgan",
+            created_at: "2026-12-15T00:00:00Z",
+          }}
+          conversationCount={2}
+          profile={buildProfile()}
+          goals={goalsState}
+          onClose={vi.fn()}
+          onProfileUpdated={vi.fn()}
+          onGoalsUpdated={(updated) => setGoalsState(updated)}
+          onAccountDeleted={onAccountDeleted}
+          onSessionExpired={vi.fn()}
+        />
+      );
+    }
+
+    const user = userEvent.setup();
+    render(<StatefulModalHarness />);
+
+    // Switch from Profile -> Financial Goals, add a goal, and verify active tab DOES NOT reset!
+    await user.click(screen.getByRole("tab", { name: /Financial Goals/i }));
+    await user.type(screen.getByLabelText("Goal Name"), "Tuition Reserve");
+    await user.type(screen.getByLabelText("Target Amount"), "12000.00");
+    await user.click(screen.getByRole("button", { name: "Add Goal" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: /Financial Goals \(2\)/i })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+      expect(screen.getByRole("status")).toHaveTextContent(/Created goal "Tuition Reserve"/i);
+    });
+
+    // Switch to Account Settings: verify JSON export & reauthenticated account deletion.
+    await user.click(screen.getByRole("tab", { name: "Account Settings" }));
+    expect(screen.getByText(/Privacy & Data Handling Summary/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Export My Data (JSON)" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/Exported your profile/i);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Delete Account…" }));
+    await user.type(
+      screen.getByLabelText("Current Password (Reauthentication Required)"),
+      "wrong password"
+    );
+    await user.type(
+      screen.getByLabelText("Type DELETE MY ACCOUNT to confirm"),
+      "DELETE MY ACCOUNT"
+    );
+    await user.click(screen.getByRole("button", { name: "Confirm Permanent Deletion" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/Current password verification failed/i);
+    });
+    expect(onAccountDeleted).not.toHaveBeenCalled();
+
+    const pwInput = screen.getByLabelText("Current Password (Reauthentication Required)");
+    await user.clear(pwInput);
+    await user.type(pwInput, "correct passphrase");
+    await user.click(screen.getByRole("button", { name: "Confirm Permanent Deletion" }));
+
+    await waitFor(() => {
+      expect(onAccountDeleted).toHaveBeenCalledTimes(1);
+    });
+  });
 });

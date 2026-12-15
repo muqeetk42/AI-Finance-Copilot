@@ -43,9 +43,9 @@ export default function AuthForm({ mode }: AuthFormProps): React.JSX.Element {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const expiredReason = !isRegister
-    ? searchParams.get("reason") === "session_expired"
-    : false;
+  const reasonParam = !isRegister ? searchParams.get("reason") : null;
+  const expiredReason = reasonParam === "session_expired";
+  const accountDeletedReason = reasonParam === "account_deleted";
 
   // Redirect cleanly to the chat view if a valid session cookie is already active.
   useEffect(() => {
@@ -139,6 +139,12 @@ export default function AuthForm({ mode }: AuthFormProps): React.JSX.Element {
         {expiredReason && !errorMessage && (
           <div className={styles.infoBanner} role="status">
             Your session expired or was signed out. Please sign in again to continue.
+          </div>
+        )}
+
+        {accountDeletedReason && !errorMessage && (
+          <div className={styles.infoBanner} role="status">
+            Your account and stored Finance Copilot data have been permanently deleted.
           </div>
         )}
 

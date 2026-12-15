@@ -15,7 +15,9 @@ import React, { FormEvent, useEffect, useRef, useState } from "react";
 import {
   clearFinancialProfile,
   createFinancialGoal,
+  deleteAccount,
   deleteFinancialGoal,
+  exportAccountData,
   updateFinancialGoal,
   updateFinancialProfile,
 } from "@/lib/api";
@@ -51,6 +53,7 @@ interface ProfileGoalsModalProps {
   onProfileUpdated: (updated: FinancialProfilePayload) => void;
   onGoalsUpdated: (updated: FinancialGoalPayload[]) => void;
   onLogout?: () => void;
+  onAccountDeleted?: () => void;
   onSessionExpired: () => void;
 }
 
@@ -73,6 +76,7 @@ export default function ProfileGoalsModal({
   onProfileUpdated,
   onGoalsUpdated,
   onLogout,
+  onAccountDeleted,
   onSessionExpired,
 }: ProfileGoalsModalProps): React.JSX.Element | null {
   const [activeTab, setActiveTab] = useState<"profile" | "goals" | "account">(initialTab);
@@ -106,31 +110,71 @@ export default function ProfileGoalsModal({
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalStatusMsg, setGoalStatusMsg] = useState<string | null>(null);
 
+  // Account Privacy, Export, and Deletion State (Phase 7)
+  const [isExportingData, setIsExportingData] = useState<boolean>(false);
+  const [accountStatusMsg, setAccountStatusMsg] = useState<string | null>(null);
+  const [accountErrorMsg, setAccountErrorMsg] = useState<string | null>(null);
+  const [showDeleteAccountForm, setShowDeleteAccountForm] = useState<boolean>(false);
+  const [deletePassword, setDeletePassword] = useState<string>("");
+  const [deleteConfirmationText, setDeleteConfirmationText] = useState<string>("");
+  const [isDeletingAccount, setIsDeletingAccount] = useState<boolean>(false);
+
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
+  const latestProfileRef = useRef<FinancialProfilePayload | null>(profile);
+  const latestGoalsRef = useRef<readonly FinancialGoalPayload[]>(goals);
+  latestProfileRef.current = profile;
+  latestGoalsRef.current = goals;
 
+  // Capture trigger focus once when opening and restore cleanly when closing.
   useEffect(() => {
     if (!isOpen) {
       return;
     }
     previouslyFocusedRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    return () => {
+      previouslyFocusedRef.current?.focus();
+    };
+  }, [isOpen]);
+
+  // Initialize active tab and modal form fields ONLY on modal open or explicit target change,
+  // preserving the active tab and feedback banners across parent `profile`/`goals` refreshes.
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const currentProfile = latestProfileRef.current;
+    const currentGoals = latestGoalsRef.current;
+    const isFreshOpen = !wasOpenRef.current;
+    wasOpenRef.current = true;
 
     setActiveTab(initialTab);
-    setPreferredCurrency(profile?.preferred_currency ?? "");
-    setCountryOrJurisdiction(profile?.country_or_jurisdiction ?? "");
-    setMonthlyIncome(profile?.monthly_income ?? "");
-    setMonthlyEssentialExpenses(profile?.monthly_essential_expenses ?? "");
-    setMonthlyOtherExpenses(profile?.monthly_other_expenses ?? "");
-    setMonthlyDebtPayments(profile?.monthly_debt_payments ?? "");
-    setExistingLiquidSavings(profile?.existing_liquid_savings ?? "");
-    setRiskPreference(profile?.risk_preference ?? "");
-    setPersonalizationEnabled(Boolean(profile?.personalization_enabled));
-    setProfileError(null);
-    setProfileStatusMsg(null);
+    if (isFreshOpen) {
+      setPreferredCurrency(currentProfile?.preferred_currency ?? "");
+      setCountryOrJurisdiction(currentProfile?.country_or_jurisdiction ?? "");
+      setMonthlyIncome(currentProfile?.monthly_income ?? "");
+      setMonthlyEssentialExpenses(currentProfile?.monthly_essential_expenses ?? "");
+      setMonthlyOtherExpenses(currentProfile?.monthly_other_expenses ?? "");
+      setMonthlyDebtPayments(currentProfile?.monthly_debt_payments ?? "");
+      setExistingLiquidSavings(currentProfile?.existing_liquid_savings ?? "");
+      setRiskPreference(currentProfile?.risk_preference ?? "");
+      setPersonalizationEnabled(Boolean(currentProfile?.personalization_enabled));
+      setProfileError(null);
+      setProfileStatusMsg(null);
+      setAccountErrorMsg(null);
+      setAccountStatusMsg(null);
+      setShowDeleteAccountForm(false);
+      setDeletePassword("");
+      setDeleteConfirmationText("");
+    }
 
     if (initialGoalId) {
-      const targetGoal = goals.find((item) => item.id === initialGoalId);
+      const targetGoal = currentGoals.find((item) => item.id === initialGoalId);
       if (targetGoal) {
         setEditingGoalId(targetGoal.id);
         setGoalName(targetGoal.name);
@@ -141,24 +185,21 @@ export default function ProfileGoalsModal({
         setGoalTargetDate(targetGoal.target_date ?? "");
         setGoalStatus(targetGoal.status);
       }
-    } else {
+      setGoalError(null);
+      setGoalStatusMsg(null);
+    } else if (isFreshOpen) {
       setEditingGoalId(null);
       setGoalName("");
       setGoalCategory("emergency_fund");
-      setGoalCurrency(profile?.preferred_currency || "USD");
+      setGoalCurrency(currentProfile?.preferred_currency || "USD");
       setGoalTargetAmount("");
       setGoalCurrentSaved("");
       setGoalTargetDate("");
       setGoalStatus("active");
+      setGoalError(null);
+      setGoalStatusMsg(null);
     }
-    setGoalError(null);
-    setGoalStatusMsg(null);
-
-    closeButtonRef.current?.focus();
-    return () => {
-      previouslyFocusedRef.current?.focus();
-    };
-  }, [isOpen, initialTab, initialGoalId, profile, goals]);
+  }, [isOpen, initialTab, initialGoalId]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -422,6 +463,86 @@ export default function ProfileGoalsModal({
     setGoalStatus(goal.status);
     setGoalError(null);
     setGoalStatusMsg(null);
+  }
+
+  async function handleExportMyData(): Promise<void> {
+    if (isExportingData) {
+      return;
+    }
+    setAccountErrorMsg(null);
+    setAccountStatusMsg(null);
+    setIsExportingData(true);
+    try {
+      const exportPayload = await exportAccountData();
+      const serialized = JSON.stringify(exportPayload, null, 2);
+      if (typeof window !== "undefined" && typeof URL.createObjectURL === "function") {
+        const blob = new Blob([serialized], { type: "application/json" });
+        const downloadUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = "finance-copilot-account-export.json";
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(downloadUrl);
+      }
+      setAccountStatusMsg(
+        `Exported your profile, ${exportPayload.financial_goals.length} goal(s), and ${exportPayload.conversations.length} conversation(s) as JSON (excluding credentials and session hashes).`
+      );
+    } catch (caught: unknown) {
+      if (caught instanceof Error && caught.name === "AuthenticationRequiredError") {
+        onSessionExpired();
+        return;
+      }
+      setAccountErrorMsg(
+        caught instanceof Error ? caught.message : "Failed to export account data."
+      );
+    } finally {
+      setIsExportingData(false);
+    }
+  }
+
+  async function handleDeleteMyAccount(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (isDeletingAccount) {
+      return;
+    }
+    setAccountErrorMsg(null);
+    setAccountStatusMsg(null);
+
+    if (!deletePassword.trim()) {
+      setAccountErrorMsg("Please enter your current password to confirm account deletion.");
+      return;
+    }
+    if (deleteConfirmationText.trim().toUpperCase() !== "DELETE MY ACCOUNT") {
+      setAccountErrorMsg('Please type "DELETE MY ACCOUNT" exactly to confirm.');
+      return;
+    }
+
+    setIsDeletingAccount(true);
+    try {
+      await deleteAccount({
+        password: deletePassword,
+        confirmation_text: deleteConfirmationText.trim(),
+      });
+      setDeletePassword("");
+      setDeleteConfirmationText("");
+      if (onAccountDeleted) {
+        onAccountDeleted();
+      } else {
+        onSessionExpired();
+      }
+    } catch (caught: unknown) {
+      if (caught instanceof Error && caught.name === "AuthenticationRequiredError") {
+        onSessionExpired();
+        return;
+      }
+      setAccountErrorMsg(
+        caught instanceof Error ? caught.message : "Unable to delete account."
+      );
+    } finally {
+      setIsDeletingAccount(false);
+    }
   }
 
   const profileDecimals = getCurrencyMinorUnitDecimals(preferredCurrency.trim() || null);
@@ -898,14 +1019,16 @@ export default function ProfileGoalsModal({
             </div>
           ) : (
             <div className={styles.accountSection}>
-              <div className={styles.disclosureBox} role="note">
-                <strong>Storage &amp; Inference Disclosure:</strong> Your account profile,
-                financial baseline, goals, and saved conversations are stored in the local
-                PostgreSQL database during development. When AI chat inference runs, your prompt
-                (and minimal relevant non-PII financial context only if personalization is
-                enabled) may be sent to the external Groq inference provider. Account emails,
-                password hashes, and session tokens are never sent to Groq.
-              </div>
+              {accountErrorMsg && (
+                <div className={styles.errorAlert} role="alert">
+                  {accountErrorMsg}
+                </div>
+              )}
+              {accountStatusMsg && (
+                <div className={styles.successAlert} role="status">
+                  {accountStatusMsg}
+                </div>
+              )}
 
               <dl className={styles.accountDetailsGrid}>
                 <div className={styles.accountDetailCard}>
@@ -936,31 +1059,158 @@ export default function ProfileGoalsModal({
                 </div>
               </dl>
 
-              <div className={styles.accountSecurityNote}>
-                Session authentication uses an HttpOnly server-validated cookie with CSRF
-                protection. Self-service account deletion, data export, and password recovery
-                are tracked in the Phase 7 deployment readiness checklist prior to public
-                launch.
+              <div className={styles.disclosureBox} role="note">
+                <strong>Privacy &amp; Data Handling Summary</strong>
+                <ul className={styles.privacySummaryList}>
+                  <li>
+                    <strong>What is stored:</strong> Account email, display name, Argon2id password
+                    hash, hashed session records, optional financial profile &amp; goals, and saved
+                    conversations in PostgreSQL. Never enter bank logins, card numbers, or IDs.
+                  </li>
+                  <li>
+                    <strong>Why it is collected:</strong> Account authentication, deterministic
+                    dashboard calculations, saved conversation history, and optional scoped AI
+                    personalization.
+                  </li>
+                  <li>
+                    <strong>External AI (Groq):</strong> When you ask AI questions, your prompt,
+                    bounded recent turns, and (only if opted in) minimal relevant non-PII financial
+                    figures may be sent to Groq. Emails, password hashes, and session cookies are
+                    never sent to Groq.
+                  </li>
+                  <li>
+                    <strong>Control &amp; retention:</strong> You may revoke personalization, clear
+                    your profile, export your stored records as JSON, or permanently delete your
+                    account below. Local deletion immediately removes active PostgreSQL records, but
+                    host database backups follow retention schedules and deletion does not
+                    automatically purge prior prompts already sent to external AI providers.
+                  </li>
+                  <li>
+                    <strong>Educational AI notice:</strong> Deterministic calculators are separated
+                    from AI explanations. Finance Copilot is an educational tool and does not
+                    provide licensed financial, investment, tax, or legal advice.
+                  </li>
+                </ul>
               </div>
 
-              <div className={styles.modalActions}>
+              <div className={styles.accountControlsBar}>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  onClick={() => void handleExportMyData()}
+                  disabled={isExportingData || isDeletingAccount}
+                >
+                  {isExportingData ? "Exporting…" : "Export My Data (JSON)"}
+                </button>
                 <button
                   type="button"
                   className={styles.secondaryButton}
                   onClick={() => setActiveTab("profile")}
+                  disabled={isDeletingAccount}
                 >
-                  Manage Financial Profile
+                  Manage / Clear Profile
                 </button>
                 {onLogout && (
                   <button
                     type="button"
-                    className={styles.dangerButton}
+                    className={styles.secondaryButton}
                     onClick={onLogout}
+                    disabled={isDeletingAccount}
                   >
                     Log out
                   </button>
                 )}
               </div>
+
+              <section className={styles.dangerZoneBox} aria-labelledby="delete-account-heading">
+                <div className={styles.dangerZoneHeader}>
+                  <div>
+                    <h3 id="delete-account-heading" className={styles.dangerZoneTitle}>
+                      Delete Account Permanently
+                    </h3>
+                    <p className={styles.dangerZoneText}>
+                      Revokes all sessions and permanently deletes your user account, financial
+                      profile, goals, and saved conversations from PostgreSQL.
+                    </p>
+                  </div>
+                  {!showDeleteAccountForm && (
+                    <button
+                      type="button"
+                      className={styles.dangerButton}
+                      onClick={() => {
+                        setAccountErrorMsg(null);
+                        setShowDeleteAccountForm(true);
+                      }}
+                    >
+                      Delete Account…
+                    </button>
+                  )}
+                </div>
+
+                {showDeleteAccountForm && (
+                  <form
+                    className={styles.deleteAccountForm}
+                    onSubmit={(e) => void handleDeleteMyAccount(e)}
+                  >
+                    <div className={styles.gridTwoCol}>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="delete-account-password" className={styles.fieldLabel}>
+                          Current Password (Reauthentication Required)
+                        </label>
+                        <input
+                          id="delete-account-password"
+                          type="password"
+                          autoComplete="current-password"
+                          className={styles.inputControl}
+                          value={deletePassword}
+                          onChange={(e) => setDeletePassword(e.target.value)}
+                          disabled={isDeletingAccount}
+                          required
+                        />
+                      </div>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="delete-account-confirm" className={styles.fieldLabel}>
+                          Type DELETE MY ACCOUNT to confirm
+                        </label>
+                        <input
+                          id="delete-account-confirm"
+                          type="text"
+                          autoComplete="off"
+                          className={styles.inputControl}
+                          placeholder="DELETE MY ACCOUNT"
+                          value={deleteConfirmationText}
+                          onChange={(e) => setDeleteConfirmationText(e.target.value)}
+                          disabled={isDeletingAccount}
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.modalActions}>
+                      <button
+                        type="button"
+                        className={styles.secondaryButton}
+                        onClick={() => {
+                          setShowDeleteAccountForm(false);
+                          setDeletePassword("");
+                          setDeleteConfirmationText("");
+                          setAccountErrorMsg(null);
+                        }}
+                        disabled={isDeletingAccount}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className={styles.dangerButton}
+                        disabled={isDeletingAccount}
+                      >
+                        {isDeletingAccount ? "Deleting Account…" : "Confirm Permanent Deletion"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </section>
             </div>
           )}
         </div>

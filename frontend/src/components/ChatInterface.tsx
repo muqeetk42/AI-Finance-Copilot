@@ -61,6 +61,7 @@ import styles from "./ChatInterface.module.css";
 interface ChatInterfaceProps {
   currentUser: AuthUser;
   onLogout: () => Promise<void>;
+  onAccountDeleted?: () => void;
   onSessionExpired: () => void;
 }
 
@@ -336,6 +337,7 @@ const ChatMessageItem = React.memo(function ChatMessageItem({
 export default function ChatInterface({
   currentUser,
   onLogout,
+  onAccountDeleted,
   onSessionExpired,
 }: ChatInterfaceProps): React.JSX.Element {
   // Primary workspace route state (`"chat"` keeps chat-first launch; `"dashboard"` shows Financial Dashboard).
@@ -1258,6 +1260,14 @@ export default function ChatInterface({
           void refreshDashboardSummary(workspaceAbortControllerRef.current?.signal);
         }}
         onLogout={() => void handleSignOutClick()}
+        onAccountDeleted={() => {
+          resetAllWorkspaceState();
+          if (onAccountDeleted) {
+            onAccountDeleted();
+          } else {
+            onSessionExpired();
+          }
+        }}
         onSessionExpired={() => {
           resetAllWorkspaceState();
           onSessionExpired();

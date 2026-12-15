@@ -253,6 +253,8 @@ export interface HealthResponsePayload {
   knowledge_retrieval_enabled?: boolean;
   knowledge_retrieval_policy?: KnowledgeRetrievalPolicy;
   database_configured?: boolean;
+  shared_quota_enabled?: boolean;
+  public_registration_enabled?: boolean;
 }
 
 /** Standardized JSON error body returned by FastAPI exception handlers. */
