@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finance Copilot API",
-    "description": "Phase 6.2 backend API for Finance Copilot. Combines PostgreSQL-backed user accounts, financial profiles, financial goals, and persistent conversations with scoped personalization, HttpOnly cookie authentication, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, deterministic financial query routing, and local BM25 RAG.",
-    "version": "0.6.2"
+    "description": "Phase 6.3 backend API for Finance Copilot. Combines PostgreSQL-backed user accounts, deterministic financial dashboard summaries, financial profiles, financial goals, and persistent conversations with scoped personalization, HttpOnly cookie authentication, swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling over five deterministic Python financial calculators, deterministic financial query routing, and local BM25 RAG.",
+    "version": "0.6.3"
   },
   "paths": {
     "/health": {
@@ -387,6 +387,48 @@
           },
           "503": {
             "description": "Authentication database unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dashboard": {
+      "get": {
+        "tags": [
+          "Financial Profile & Goals"
+        ],
+        "summary": "Read the signed-in user's deterministic financial dashboard overview, goals, and recent conversations",
+        "description": "Aggregate exact Decimal cash-flow metrics, goal progress, and recent threads for `current_user.id`.",
+        "operationId": "get_my_dashboard_dashboard_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummaryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -2671,6 +2713,492 @@
         ],
         "title": "CurrencyResolutionStatus",
         "description": "Explicit backend currency resolution outcome."
+      },
+      "DashboardCashFlowVisualizationPayload": {
+        "properties": {
+          "income_bar_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Income Bar Percent"
+          },
+          "outgoings_bar_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outgoings Bar Percent"
+          },
+          "surplus_or_deficit_bar_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surplus Or Deficit Bar Percent"
+          },
+          "essential_share_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Essential Share Percent"
+          },
+          "other_share_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Share Percent"
+          },
+          "debt_share_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt Share Percent"
+          },
+          "is_single_point_snapshot": {
+            "type": "boolean",
+            "const": true,
+            "title": "Is Single Point Snapshot",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DashboardCashFlowVisualizationPayload",
+        "description": "Presentation-only percentages (0..100) scaled deterministically from Decimal values."
+      },
+      "DashboardGoalItemPayload": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "emergency_fund",
+              "education",
+              "home_purchase",
+              "retirement",
+              "debt_payoff",
+              "travel",
+              "major_purchase",
+              "other"
+            ],
+            "title": "Category"
+          },
+          "target_amount": {
+            "type": "string",
+            "title": "Target Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "current_saved_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Saved Amount"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Date"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "completed",
+              "archived"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "remaining_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Amount"
+          },
+          "surplus_above_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surplus Above Target"
+          },
+          "progress_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Percent"
+          },
+          "bar_fill_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bar Fill Percent"
+          },
+          "progress_status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "not_started",
+              "in_progress",
+              "achieved",
+              "exceeded"
+            ],
+            "title": "Progress Status",
+            "default": "unknown"
+          },
+          "currency_matches_profile": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency Matches Profile"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "category",
+          "target_amount",
+          "currency",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DashboardGoalItemPayload",
+        "description": "Persisted financial goal enriched with deterministic remaining/progress metrics."
+      },
+      "DashboardGoalsSummaryPayload": {
+        "properties": {
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count"
+          },
+          "active_count": {
+            "type": "integer",
+            "title": "Active Count"
+          },
+          "completed_count": {
+            "type": "integer",
+            "title": "Completed Count"
+          },
+          "currencies_present": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Currencies Present"
+          },
+          "has_multiple_currencies": {
+            "type": "boolean",
+            "title": "Has Multiple Currencies"
+          },
+          "has_currency_mismatch_with_profile": {
+            "type": "boolean",
+            "title": "Has Currency Mismatch With Profile"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "total_count",
+          "active_count",
+          "completed_count",
+          "currencies_present",
+          "has_multiple_currencies",
+          "has_currency_mismatch_with_profile"
+        ],
+        "title": "DashboardGoalsSummaryPayload",
+        "description": "Aggregate goal counts and explicit currency compatibility indicators (never summed across currencies)."
+      },
+      "DashboardOverviewPayload": {
+        "properties": {
+          "monthly_income": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Income"
+          },
+          "monthly_essential_expenses": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Essential Expenses"
+          },
+          "monthly_other_expenses": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Other Expenses"
+          },
+          "monthly_debt_payments": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Debt Payments"
+          },
+          "existing_liquid_savings": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Liquid Savings"
+          },
+          "outgoings_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "missing"
+            ],
+            "title": "Outgoings Status",
+            "default": "missing"
+          },
+          "missing_outgoing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Outgoing Fields"
+          },
+          "total_monthly_outgoings": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Monthly Outgoings"
+          },
+          "known_monthly_outgoings_subtotal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Known Monthly Outgoings Subtotal"
+          },
+          "cash_flow_status": {
+            "type": "string",
+            "enum": [
+              "surplus",
+              "balanced",
+              "deficit",
+              "incomplete"
+            ],
+            "title": "Cash Flow Status",
+            "default": "incomplete"
+          },
+          "missing_cash_flow_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Cash Flow Fields"
+          },
+          "monthly_surplus_or_deficit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Surplus Or Deficit"
+          },
+          "visualization": {
+            "$ref": "#/components/schemas/DashboardCashFlowVisualizationPayload"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "missing_outgoing_fields",
+          "missing_cash_flow_fields",
+          "visualization"
+        ],
+        "title": "DashboardOverviewPayload",
+        "description": "Exact Decimal monthly cash-flow, expense breakdown, and liquid savings snapshot."
+      },
+      "DashboardSummaryResponse": {
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/FinancialProfileResponse"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "minor_unit_decimals": {
+            "type": "integer",
+            "title": "Minor Unit Decimals"
+          },
+          "overview": {
+            "$ref": "#/components/schemas/DashboardOverviewPayload"
+          },
+          "goals": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardGoalItemPayload"
+            },
+            "type": "array",
+            "title": "Goals"
+          },
+          "goals_summary": {
+            "$ref": "#/components/schemas/DashboardGoalsSummaryPayload"
+          },
+          "recent_conversations": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationSummaryResponse"
+            },
+            "type": "array",
+            "title": "Recent Conversations"
+          },
+          "total_conversation_count": {
+            "type": "integer",
+            "title": "Total Conversation Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "profile",
+          "minor_unit_decimals",
+          "overview",
+          "goals",
+          "goals_summary",
+          "recent_conversations",
+          "total_conversation_count"
+        ],
+        "title": "DashboardSummaryResponse",
+        "description": "Complete PostgreSQL-backed financial overview returned by `GET /dashboard`."
       },
       "ErrorResponse": {
         "properties": {

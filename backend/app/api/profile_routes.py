@@ -6,11 +6,12 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
-from app.api.chat_execution import get_profile_service
+from app.api.chat_execution import get_dashboard_service, get_profile_service
 from app.auth.dependencies import require_authenticated_user, verify_csrf_and_origin
 from app.auth.service import AuthenticatedUser
 from app.db.session import DatabaseUnavailableError
 from app.schemas.chat import ErrorResponse
+from app.schemas.dashboard import DashboardSummaryResponse
 from app.schemas.profile import (
     FinancialGoalCreateRequest,
     FinancialGoalListResponse,
@@ -35,6 +36,27 @@ def _translate_profile_error(exc: Exception) -> HTTPException:
             detail="Database service is unavailable. Please verify PostgreSQL setup.",
         )
     raise exc
+
+
+@profile_router.get(
+    "/dashboard",
+    response_model=DashboardSummaryResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+    summary="Read the signed-in user's deterministic financial dashboard overview, goals, and recent conversations",
+)
+async def get_my_dashboard(
+    request: Request,
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
+) -> DashboardSummaryResponse:
+    """Aggregate exact Decimal cash-flow metrics, goal progress, and recent threads for `current_user.id`."""
+    service = get_dashboard_service(request)
+    try:
+        return await service.get_dashboard_summary(current_user.id)
+    except Exception as exc:
+        raise _translate_profile_error(exc) from exc
 
 
 @profile_router.get(

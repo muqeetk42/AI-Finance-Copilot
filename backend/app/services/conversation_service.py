@@ -15,6 +15,7 @@ Design and Concurrency Guarantees:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from datetime import datetime, timezone
 import re
@@ -251,11 +252,63 @@ def _derive_assistant_message_status(chat_response: ChatResponse) -> str:
     return "completed"
 
 
+def _consume_unretrieved_future_exception(fut: asyncio.Future[ChatResponse]) -> None:
+    """Prevent asyncio from emitting unretrieved-exception warnings when zero waiters joined."""
+    if not fut.cancelled():
+        _ = fut.exception()
+
+
+class InFlightTurnCoordinator:
+    """Per-process single-flight registry preventing duplicate upstream AI calls for concurrent retries."""
+
+    def __init__(self) -> None:
+        self._in_flight: dict[
+            tuple[uuid.UUID, uuid.UUID, str], asyncio.Future[ChatResponse]
+        ] = {}
+
+    def acquire(
+        self, key: tuple[uuid.UUID, uuid.UUID, str]
+    ) -> tuple[bool, asyncio.Future[ChatResponse]]:
+        existing = self._in_flight.get(key)
+        if existing is not None and not existing.done():
+            return False, existing
+        fut: asyncio.Future[ChatResponse] = asyncio.get_running_loop().create_future()
+        fut.add_done_callback(_consume_unretrieved_future_exception)
+        self._in_flight[key] = fut
+        return True, fut
+
+    def release(
+        self,
+        key: tuple[uuid.UUID, uuid.UUID, str],
+        future: asyncio.Future[ChatResponse],
+    ) -> None:
+        if self._in_flight.get(key) is future:
+            self._in_flight.pop(key, None)
+
+
 class ConversationService:
     """Manages persistent user-owned conversations and ordered messages in PostgreSQL."""
 
     def __init__(self, database_manager: DatabaseManager) -> None:
         self._db = database_manager
+        self._in_flight_coordinator = InFlightTurnCoordinator()
+
+    @property
+    def in_flight_coordinator(self) -> InFlightTurnCoordinator:
+        """Expose single-flight coordinator scoped to this service instance."""
+        return self._in_flight_coordinator
+
+    async def count_conversations(self, user_id: uuid.UUID) -> int:
+        """Return total count of persisted conversations owned by `user_id`."""
+        async with self._db.session_scope() as session:
+            count_val = (
+                await session.execute(
+                    select(func.count(Conversation.id)).where(
+                        Conversation.user_id == user_id
+                    )
+                )
+            ).scalar_one()
+            return int(count_val)
 
     @staticmethod
     def _to_summary(conv: Conversation, message_count: int) -> ConversationSummaryResponse:

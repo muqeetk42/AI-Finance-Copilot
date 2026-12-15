@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 from fastapi import HTTPException, Request, status
@@ -11,6 +12,7 @@ from app.db.session import DatabaseUnavailableError
 from app.schemas.chat import ChatResponse, ConversationHistoryMessage
 from app.services.chat_service import ChatService
 from app.services.conversation_service import ConversationService
+from app.services.dashboard_service import DashboardService
 from app.services.personalization import PersonalizationPlan, build_personalization_plan
 from app.services.profile_service import ProfileService, ResourceNotFoundError
 
@@ -30,12 +32,17 @@ def get_conversation_service(request: Request) -> ConversationService:
     return request.app.state.conversation_service
 
 
+def get_dashboard_service(request: Request) -> DashboardService:
+    """Resolve the application-scoped DashboardService instance."""
+    return request.app.state.dashboard_service
+
+
 def get_settings(request: Request) -> ApplicationSettings:
     """Resolve application settings."""
     return request.app.state.settings
 
 
-async def execute_authenticated_chat_turn(
+async def _execute_authenticated_chat_turn_core(
     *,
     user_id: uuid.UUID,
     user_message: str,
@@ -47,7 +54,7 @@ async def execute_authenticated_chat_turn(
     conversation_service: ConversationService,
     settings: ApplicationSettings,
 ) -> ChatResponse:
-    """Execute one chat turn with strict DB transaction boundaries and optional personalization."""
+    """Run short Tx #1, lock-free external AI inference, and short Tx #2 persistence."""
     effective_history = fallback_client_history
     max_history_messages = max(0, settings.llm_max_history_turns * 2)
 
@@ -118,3 +125,59 @@ async def execute_authenticated_chat_turn(
             ) from exc
 
     return chat_response
+
+
+async def execute_authenticated_chat_turn(
+    *,
+    user_id: uuid.UUID,
+    user_message: str,
+    fallback_client_history: list[ConversationHistoryMessage],
+    conversation_id: uuid.UUID | None,
+    client_request_id: str | None,
+    chat_service: ChatService,
+    profile_service: ProfileService,
+    conversation_service: ConversationService,
+    settings: ApplicationSettings,
+) -> ChatResponse:
+    """Execute one chat turn with single-flight deduplication and strict DB transaction bounds."""
+    coordinator = getattr(conversation_service, "in_flight_coordinator", None)
+    if coordinator is None or conversation_id is None or client_request_id is None:
+        return await _execute_authenticated_chat_turn_core(
+            user_id=user_id,
+            user_message=user_message,
+            fallback_client_history=fallback_client_history,
+            conversation_id=conversation_id,
+            client_request_id=client_request_id,
+            chat_service=chat_service,
+            profile_service=profile_service,
+            conversation_service=conversation_service,
+            settings=settings,
+        )
+
+    flight_key = (user_id, conversation_id, client_request_id)
+    is_leader, flight_future = coordinator.acquire(flight_key)
+    if not is_leader:
+        # Join the leader's in-flight request via shield so waiter cancellation cannot abort leader.
+        return await asyncio.shield(flight_future)
+
+    try:
+        response = await _execute_authenticated_chat_turn_core(
+            user_id=user_id,
+            user_message=user_message,
+            fallback_client_history=fallback_client_history,
+            conversation_id=conversation_id,
+            client_request_id=client_request_id,
+            chat_service=chat_service,
+            profile_service=profile_service,
+            conversation_service=conversation_service,
+            settings=settings,
+        )
+        if not flight_future.done():
+            flight_future.set_result(response)
+        return response
+    except BaseException as exc:
+        if not flight_future.done():
+            flight_future.set_exception(exc)
+        raise
+    finally:
+        coordinator.release(flight_key, flight_future)

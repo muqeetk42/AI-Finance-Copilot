@@ -28,6 +28,7 @@ from app.llm.base import LLMProviderError
 from app.schemas.chat import ErrorResponse
 from app.services.chat_service import ChatService
 from app.services.conversation_service import ConversationService
+from app.services.dashboard_service import DashboardService
 from app.services.profile_service import ProfileService
 
 # Configure concise structured logging for operational visibility (never logs secrets).
@@ -47,6 +48,7 @@ def create_application(
     auth_service: AuthService | None = None,
     profile_service: ProfileService | None = None,
     conversation_service: ConversationService | None = None,
+    dashboard_service: DashboardService | None = None,
 ) -> FastAPI:
     """Instantiate and configure the FastAPI ASGI application.
 
@@ -78,6 +80,10 @@ def create_application(
     active_conversation_service = conversation_service or ConversationService(
         persistence_db_manager
     )
+    active_dashboard_service = dashboard_service or DashboardService(
+        profile_service=active_profile_service,
+        conversation_service=active_conversation_service,
+    )
 
     @asynccontextmanager
     async def application_lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
@@ -88,6 +94,7 @@ def create_application(
         app_instance.state.auth_service = active_auth_service
         app_instance.state.profile_service = active_profile_service
         app_instance.state.conversation_service = active_conversation_service
+        app_instance.state.dashboard_service = active_dashboard_service
         try:
             yield
         finally:
@@ -99,11 +106,12 @@ def create_application(
         title=active_settings.application_name,
         version=active_settings.application_version,
         description=(
-            "Phase 6.2 backend API for Finance Copilot. Combines PostgreSQL-backed user "
-            "accounts, financial profiles, financial goals, and persistent conversations with "
-            "scoped personalization, HttpOnly cookie authentication, swappable open-weight LLM "
-            "integration (Groq or offline mock), bounded native tool calling over five deterministic "
-            "Python financial calculators, deterministic financial query routing, and local BM25 RAG."
+            "Phase 6.3 backend API for Finance Copilot. Combines PostgreSQL-backed user "
+            "accounts, deterministic financial dashboard summaries, financial profiles, financial goals, "
+            "and persistent conversations with scoped personalization, HttpOnly cookie authentication, "
+            "swappable open-weight LLM integration (Groq or offline mock), bounded native tool calling "
+            "over five deterministic Python financial calculators, deterministic financial query routing, "
+            "and local BM25 RAG."
         ),
         lifespan=application_lifespan,
     )
@@ -115,6 +123,7 @@ def create_application(
     fastapi_app.state.auth_service = active_auth_service
     fastapi_app.state.profile_service = active_profile_service
     fastapi_app.state.conversation_service = active_conversation_service
+    fastapi_app.state.dashboard_service = active_dashboard_service
 
     # Enable credentialed CORS strictly for explicit trusted origins, permitting `X-CSRF-Token`
     # and exposing `Retry-After` for login/AI rate-limit feedback.
