@@ -18,48 +18,24 @@
   border: 1px solid var(--border-subtle);
   border-radius: 14px;
   box-shadow: var(--shadow-subtle);
-  padding: 1.85rem 1.65rem;
+  padding: 2rem 1.75rem 1.75rem;
 }
 
 .cardHeader {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  margin-bottom: 1.35rem;
-}
-
-.brandRow {
-  display: flex;
   align-items: center;
-  gap: 0.65rem;
-}
-
-.brandBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.2rem 0.62rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--accent-gold);
-  background-color: var(--color-gold-tint);
-  border: 1px solid var(--color-gold-border);
-  border-radius: 999px;
+  text-align: center;
+  gap: 0.45rem;
+  margin-bottom: 1.5rem;
 }
 
 .title {
   margin: 0;
-  font-size: 1.38rem;
+  font-size: 1.42rem;
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: -0.015em;
-}
-
-.subtitle {
-  margin: 0;
-  font-size: 0.88rem;
-  color: var(--text-secondary);
-  line-height: 1.45;
 }
 
 .infoBanner {
@@ -101,9 +77,9 @@
 }
 
 .passwordRow {
+  position: relative;
   display: flex;
-  gap: 0.5rem;
-  align-items: stretch;
+  align-items: center;
 }
 
 .input {
@@ -117,6 +93,10 @@
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.passwordInput {
+  padding-right: 2.75rem;
 }
 
 .input::placeholder {
@@ -136,20 +116,35 @@
 }
 
 .toggleVisibilityButton {
-  flex-shrink: 0;
-  padding: 0 0.82rem;
-  font-size: 0.8rem;
-  font-weight: 600;
+  position: absolute;
+  right: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
   color: var(--text-secondary);
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  background-color: transparent;
+  border: none;
+  border-radius: 6px;
   cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .toggleVisibilityButton:hover:not(:disabled) {
   color: var(--accent-gold-hover);
-  border-color: var(--accent-gold-muted);
+  background-color: var(--bg-elevated);
+}
+
+.toggleVisibilityButton:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.toggleVisibilityButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .helperText {
@@ -183,12 +178,12 @@
 }
 
 .cardFooter {
-  margin-top: 1.35rem;
+  margin-top: 1.4rem;
   padding-top: 1.05rem;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  align-items: center;
   text-align: center;
 }
 
@@ -207,12 +202,6 @@
 .switchLink:hover {
   color: var(--accent-gold-hover);
   text-decoration: underline;
-}
-
-.securityNote {
-  margin: 0;
-  font-size: 0.74rem;
-  color: var(--text-muted);
 }
 
 @media (max-width: 480px) {
